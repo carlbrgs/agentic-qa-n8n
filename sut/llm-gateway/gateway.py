@@ -66,7 +66,10 @@ def _wait_turn():
 
 
 def _call_upstream(path, body, content_type):
-    headers = {"Content-Type": content_type or "application/json", "Accept": "application/json"}
+    # User-Agent explicite : certains fournisseurs (Groq, derrière Cloudflare)
+    # renvoient 403 à l'agent par défaut « Python-urllib ».
+    headers = {"Content-Type": content_type or "application/json", "Accept": "application/json",
+               "User-Agent": "agentic-qa-llm-gateway/1.0"}
     if AUTH:
         headers["Authorization"] = AUTH
     req = urllib.request.Request(UPSTREAM + path, data=body, headers=headers, method="POST")
@@ -176,7 +179,8 @@ class Handler(BaseHTTPRequestHandler):
             _metrics["requests"][status] = _metrics["requests"].get(status, 0) + 1
         _log(event="call", path=self.path, status=status, retries=retries,
              queue_s=round(queued, 1), total_s=round(time.monotonic() - t_in, 1),
-             prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"))
+             prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"),
+             **({"error": data[:300].decode("utf-8", "replace")} if status >= 400 else {}))
         ctype = hdrs.get("Content-Type", "application/json") if hdrs else "application/json"
         self._send(status, data, ctype)
 
