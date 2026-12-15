@@ -57,6 +57,10 @@ make up
 make smoke
 ```
 
+## Architecture
+
+![Architecture du système testé](docs/img/architecture.svg)
+
 ## Les agents (v0.1)
 
 | Workflow | Rôle | LLM |
