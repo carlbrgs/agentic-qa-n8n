@@ -6,7 +6,7 @@ run() { docker run --rm --network aiops curlimages/curl:8.11.1 -fsS --max-time 1
 ok()  { printf '  \033[32mOK\033[0m   %s\n' "$1"; }
 ko()  { printf '  \033[31mKO\033[0m   %s\n' "$1"; FAILED=1; }
 FAILED=0
-set -a; [ -f .env ] && . ./.env; set +a
+. "$(dirname "$0")/load-env.sh"
 
 echo "Smoke test de la stack aiops"
 run http://prometheus:9090/-/ready >/dev/null && ok "Prometheus prêt" || ko "Prometheus"

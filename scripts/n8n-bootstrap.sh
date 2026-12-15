@@ -6,7 +6,7 @@
 # Usage : ./scripts/n8n-bootstrap.sh   (lit .env ; conteneur n8n nommé "n8n" par défaut)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-set -a; [ -f .env ] && . ./.env; set +a
+. "$(dirname "$0")/load-env.sh"
 
 N8N_CONTAINER="${N8N_CONTAINER:-n8n}"
 : "${AIOPS_WEBHOOK_TOKEN:?définir AIOPS_WEBHOOK_TOKEN dans .env}"
