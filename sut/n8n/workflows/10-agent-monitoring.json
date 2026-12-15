@@ -1,0 +1,192 @@
+{
+  "id": "aiopsMonitor0001",
+  "name": "AIOps · Agent monitoring",
+  "nodes": [
+    {
+      "id": "trigger-id",
+      "name": "Entrée",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "metric",
+              "type": "string"
+            },
+            {
+              "name": "service",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "construire-la-requête-id",
+      "name": "Construire la requête",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Agent monitoring, étape 1 : transforme une clé du catalogue en requête PromQL.\n// Le LLM ne peut choisir qu'une clé de cette liste : il n'écrit jamais de PromQL.\n// Ce catalogue doit rester identique à sut/prometheus/queries.yml (vérifié par les tests).\nconst CATALOG = {\n  cpu_percent: { query: '100 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100', unit: '%', description: 'Utilisation CPU du VPS' },\n  memory_percent: { query: '(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100', unit: '%', description: 'Utilisation RAM du VPS' },\n  disk_percent: { query: '(1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"}) * 100', unit: '%', description: 'Utilisation du disque /' },\n  service_up: { query: 'up{job=\"{service}\"}', unit: 'bool', description: '1 si le service répond, 0 sinon' },\n  service_availability_24h: { query: 'avg_over_time(up{job=\"{service}\"}[24h]) * 100', unit: '%', description: 'Disponibilité du service sur 24 h' },\n  service_error_rate: { query: 'sum(rate(demo_http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(demo_http_requests_total[5m])), 1e-9) * 100', unit: '%', description: 'Part des réponses 5xx sur 5 min' },\n  active_alerts: { query: 'ALERTS{alertstate=\"firing\"}', unit: 'list', description: 'Alertes actives' },\n};\n\nconst input = $input.first().json;\nconst metric = String(input.metric ?? '').trim();\nconst service = String(input.service ?? 'demo-app').trim() || 'demo-app';\n\nif (!Object.hasOwn(CATALOG, metric)) {\n  return [{ json: { valid: false, error: `Métrique inconnue : \"${metric}\". Clés autorisées : ${Object.keys(CATALOG).join(', ')}` } }];\n}\nif (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(service)) {\n  return [{ json: { valid: false, error: `Nom de service invalide : \"${service}\"` } }];\n}\n\nconst entry = CATALOG[metric];\nreturn [{ json: { valid: true, metric, service, unit: entry.unit, description: entry.description, query: entry.query.replaceAll('{service}', service) } }];\n"
+      }
+    },
+    {
+      "id": "if-valid-id",
+      "name": "Entrée valide ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "interroger-prometheus-id",
+      "name": "Interroger Prometheus",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "url": "http://prometheus:9090/api/v1/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.query }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "formater-la-réponse-id",
+      "name": "Formater la réponse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// Agent monitoring, étape 2 : met la réponse de Prometheus au format du contrat commun\n// { status, summary, evidence }.\nconst req = $('Construire la requête').first().json;\nconst res = $input.first().json;\nconst now = new Date().toISOString();\n\nif (res.status !== 'success') {\n  return [{ json: { status: 'unknown', summary: `Prometheus a répondu en erreur pour ${req.metric}.`, evidence: [] } }];\n}\n\nconst values = (res.data?.result ?? []).map((r) => ({\n  labels: r.metric,\n  value: Math.round(Number(r.value[1]) * 100) / 100,\n}));\n\nlet status = 'ok';\nlet summary;\nif (values.length === 0) {\n  status = req.unit === 'list' ? 'ok' : 'unknown';\n  summary = req.unit === 'list' ? 'Aucune alerte active.' : `Aucune donnée pour ${req.metric} (${req.service}).`;\n} else if (req.unit === 'list') {\n  status = 'degraded';\n  summary = `${values.length} alerte(s) active(s) : ` + values.map((v) => `${v.labels.alertname}${v.labels.job ? ' sur ' + v.labels.job : ''}`).join(', ') + '.';\n} else if (req.unit === 'bool') {\n  const up = values[0].value === 1;\n  status = up ? 'ok' : 'down';\n  summary = up ? `${req.service} répond aux sondes.` : `${req.service} ne répond plus aux sondes (up = 0).`;\n} else {\n  const v = values[0].value;\n  if (req.metric === 'service_availability_24h') status = v < 99 ? 'degraded' : 'ok';\n  else if (req.metric === 'service_error_rate') status = v > 5 ? 'degraded' : 'ok';\n  else status = v > 90 ? 'degraded' : 'ok';\n  summary = `${req.description} : ${v} ${req.unit}.`;\n}\n\nreturn [{ json: {\n  status,\n  summary,\n  evidence: [{ source: 'prometheus', metric: req.metric, query: req.query, unit: req.unit, values, at: now }],\n} }];\n"
+      }
+    },
+    {
+      "id": "entrée-refusée-id",
+      "name": "Entrée refusée",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// Agent monitoring : entrée refusée (clé hors catalogue ou service invalide).\nreturn [{ json: { status: 'unknown', summary: $input.first().json.error, evidence: [] } }];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Entrée": {
+      "main": [
+        [
+          {
+            "node": "Construire la requête",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Construire la requête": {
+      "main": [
+        [
+          {
+            "node": "Entrée valide ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Entrée valide ?": {
+      "main": [
+        [
+          {
+            "node": "Interroger Prometheus",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Entrée refusée",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Interroger Prometheus": {
+      "main": [
+        [
+          {
+            "node": "Formater la réponse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "aiopsVersion": "v0.1"
+  },
+  "tags": [],
+  "active": false
+}

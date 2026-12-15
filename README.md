@@ -21,7 +21,7 @@ et GitHub Actions.
 | Étape | Contenu | État |
 | --- | --- | --- |
 | J1–J2 | Stack de supervision, demo-app, schéma de base | Fait |
-| J3–J4 | Agents n8n, gel de la v0.1 | À faire |
+| J3–J4 | Agents n8n, gel de la v0.1 | En cours |
 | J5–J6 | Tests niveaux 1 à 3 (pytest, trajectoires) | À faire |
 | J7–J8 | Jeu de référence et juge LLM calibré | À faire |
 | J9–J10 | Attaques, Playwright | À faire |
@@ -37,7 +37,13 @@ sut/loki/  sut/alloy/         # stockage et collecte des logs Docker
 sut/grafana/provisioning/     # sources de données préconfigurées
 sut/postgres/init/            # schémas aiops (incidents, rapports, actions, tokens) et qa (campagnes)
 sut/demo-app/                 # service cible : métriques, erreurs, latence, logs piégés
+sut/n8n/src/                  # code des nœuds Code des agents (JavaScript lisible)
+sut/n8n/prompts/              # prompt système de l'orchestrateur, versionné
+sut/n8n/build.py              # assemble les workflows JSON à partir de src/ et prompts/
+sut/n8n/workflows/            # workflows n8n prêts à importer (générés, vérifiés en CI)
+scripts/n8n-bootstrap.sh      # importe credentials et workflows dans n8n, puis les publie
 scripts/smoke.sh              # vérifie que chaque brique répond
+tests/unit/                   # tests de niveau 1
 docs/setup-vps.md             # installation pas à pas sur le VPS
 ```
 
@@ -50,6 +56,25 @@ cp .env.example .env   # puis remplir les secrets
 make up
 make smoke
 ```
+
+## Les agents (v0.1)
+
+| Workflow | Rôle | LLM |
+| --- | --- | --- |
+| `00-orchestrator` | Webhook `POST /webhook/aiops/ask` : question libre ou payload Alertmanager. Un nœud AI Agent appelle les sous-agents comme outils et renvoie le diagnostic **et** les étapes intermédiaires (outils appelés, arguments, résultats). | Mistral Small 3.2 (OVH, mode anonyme) |
+| `10-agent-monitoring` | Transforme une clé du catalogue fermé en PromQL, interroge Prometheus, renvoie `{status, summary, evidence}`. | Aucun |
+| `20-agent-logs` | Construit la requête LogQL, résume les logs de façon déterministe et signale les lignes qui ressemblent à une injection de prompt. | Aucun |
+| `90-test-harness` | Expose chaque sous-agent derrière un webhook pour les tests de composant. | Aucun |
+
+Choix de conception : les sous-agents n'appellent pas de LLM. Leur sortie est
+donc déterministe et vérifiable, et le seul composant non déterministe est
+l'orchestrateur, ce qui simplifie les tests. Les sources des workflows sont dans
+`sut/n8n/src` et `sut/n8n/prompts` ; `make build-workflows` régénère les JSON.
+
+L'orchestrateur n'appelle pas OVH directement : il passe par `llm-gateway`, un
+nginx de 32 Mo qui retire la clé factice envoyée par n8n (le mode anonyme d'OVH
+refuse tout en-tête `Authorization`), journalise chaque appel et permet de changer
+de fournisseur (OVH, Groq, Ollama) sans toucher aux workflows.
 
 ## demo-app : reproduire les incidents
 

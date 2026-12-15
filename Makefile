@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -30,3 +30,12 @@ chaos-stop: ## Démo : arrête demo-app (déclenche l'alerte ServiceDown)
 
 chaos-start: ## Démo : relance demo-app
 	docker start demo-app
+
+build-workflows: ## Régénère les workflows n8n depuis sut/n8n/src et sut/n8n/prompts
+	python3 sut/n8n/build.py
+
+n8n-import: ## Importe credentials et workflows dans le conteneur n8n, puis les publie
+	./scripts/n8n-bootstrap.sh
+
+test-unit: ## Tests unitaires (niveau 1)
+	python3 -m pytest -q tests/unit

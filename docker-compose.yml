@@ -104,6 +104,19 @@ services:
     depends_on: [prometheus, loki, postgres]
     mem_limit: 320m
 
+  llm-gateway:
+    image: nginx:1.29-alpine
+    restart: unless-stopped
+    environment:
+      LLM_UPSTREAM: ${LLM_UPSTREAM:-https://oai.endpoints.kepler.ai.cloud.ovh.net}
+      LLM_UPSTREAM_HOST: ${LLM_UPSTREAM_HOST:-oai.endpoints.kepler.ai.cloud.ovh.net}
+      LLM_UPSTREAM_AUTH: ${LLM_UPSTREAM_AUTH:-}
+      NGINX_ENVSUBST_FILTER: "^LLM_"
+    volumes:
+      - ./sut/llm-gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    networks: [aiops]
+    mem_limit: 32m
+
   demo-app:
     build: ./sut/demo-app
     image: aiops/demo-app:local
