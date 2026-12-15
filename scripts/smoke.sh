@@ -13,6 +13,7 @@ run http://prometheus:9090/-/ready >/dev/null && ok "Prometheus prêt" || ko "Pr
 run http://loki:3100/ready >/dev/null && ok "Loki prêt" || ko "Loki (peut prendre ~30 s au démarrage)"
 run http://demo-app:8000/health >/dev/null && ok "demo-app répond" || ko "demo-app"
 run http://demo-app:8000/metrics | grep -q demo_http_requests_total && ok "demo-app expose ses métriques" || ko "métriques demo-app"
+run http://llm-gateway:8080/health >/dev/null && ok "passerelle LLM répond" || ko "llm-gateway"
 up=$(run 'http://prometheus:9090/api/v1/query?query=up' | grep -o '"value":\[[^]]*\]' | wc -l)
 [ "$up" -ge 3 ] && ok "Prometheus scrape $up cibles" || ko "cibles Prometheus ($up)"
 docker compose exec -T postgres psql -U "${POSTGRES_USER:-aiops}" -d aiops -tAc \

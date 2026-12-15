@@ -117,11 +117,24 @@ make chaos-start         # relance demo-app
 
 ## 8. Importer les agents dans n8n
 
+Si tu as cloné avant l'ajout de la passerelle LLM, mets à jour le `.env` :
+supprime `LLM_BASE_URL` et `LLM_API_KEY`, et ajoute les trois lignes `LLM_UPSTREAM*`
+de `.env.example` (avec `LLM_UPSTREAM_AUTH=` vide pour le mode anonyme).
+
 ```bash
+make up          # démarre aussi le conteneur llm-gateway
 make n8n-import
 ```
 
-Le script crée deux credentials (le LLM Mistral chez OVH et le jeton des webhooks),
+Pourquoi une passerelle : le mode anonyme d'OVH refuse toute requête qui porte un
+en-tête `Authorization` (`Forbidden: authentication failed`), or le nœud OpenAI de
+n8n en envoie toujours un. n8n appelle donc `http://llm-gateway:8080/v1` avec une
+clé factice, et ce petit nginx retire l'en-tête avant de relayer vers OVH. Pour
+passer à un autre fournisseur (Groq, Ollama, OVH avec clé), il suffit de changer
+les variables `LLM_UPSTREAM*` puis `make up`. Chaque appel LLM est journalisé
+(`docker compose logs llm-gateway`).
+
+Le script crée deux credentials (le LLM, via la passerelle, et le jeton des webhooks),
 importe les 4 workflows et les publie. Il est relançable : les identifiants sont fixes.
 Les secrets sont lus dans `.env` et la copie temporaire est supprimée du conteneur.
 
@@ -132,7 +145,7 @@ source .env
 # Sous-agent monitoring seul (sans LLM)
 curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:5679/webhook/aiops/test/monitoring -d '{"metric":"service_up","service":"demo-app"}'
-# Orchestrateur complet (appelle Mistral)
+# Orchestrateur complet (appelle Mistral, 10 à 30 s)
 curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:5679/webhook/aiops/ask -d '{"question":"Est-ce que demo-app va bien ?"}'
 ```

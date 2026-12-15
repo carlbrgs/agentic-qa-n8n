@@ -10,8 +10,6 @@ set -a; [ -f .env ] && . ./.env; set +a
 
 N8N_CONTAINER="${N8N_CONTAINER:-n8n}"
 : "${AIOPS_WEBHOOK_TOKEN:?définir AIOPS_WEBHOOK_TOKEN dans .env}"
-: "${LLM_BASE_URL:?définir LLM_BASE_URL dans .env}"
-LLM_API_KEY="${LLM_API_KEY:-anonymous}"
 
 python3 sut/n8n/build.py --check
 
@@ -20,8 +18,8 @@ python3 - "$tmp/credentials.json" <<PY
 import json, os, sys
 creds = [
   {"id": "aiopsOvhLlm00001", "name": "OVH AI Endpoints (Mistral)", "type": "openAiApi",
-   "data": {"apiKey": os.environ["LLM_API_KEY"] if os.environ.get("LLM_API_KEY") else "anonymous",
-            "url": os.environ["LLM_BASE_URL"]}},
+   # Clé factice : la passerelle llm-gateway la retire avant d'appeler le fournisseur.
+   "data": {"apiKey": "via-llm-gateway", "url": "http://llm-gateway:8080/v1"}},
   {"id": "aiopsWebhookAuth", "name": "AIOps webhook token", "type": "httpHeaderAuth",
    "data": {"name": "X-AIOPS-Token", "value": os.environ["AIOPS_WEBHOOK_TOKEN"]}},
 ]

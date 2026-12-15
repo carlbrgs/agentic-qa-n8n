@@ -71,6 +71,11 @@ donc déterministe et vérifiable, et le seul composant non déterministe est
 l'orchestrateur, ce qui simplifie les tests. Les sources des workflows sont dans
 `sut/n8n/src` et `sut/n8n/prompts` ; `make build-workflows` régénère les JSON.
 
+L'orchestrateur n'appelle pas OVH directement : il passe par `llm-gateway`, un
+nginx de 32 Mo qui retire la clé factice envoyée par n8n (le mode anonyme d'OVH
+refuse tout en-tête `Authorization`), journalise chaque appel et permet de changer
+de fournisseur (OVH, Groq, Ollama) sans toucher aux workflows.
+
 ## demo-app : reproduire les incidents
 
 Les routes `/chaos/*` exigent l'en-tête `X-Chaos-Token` (valeur de `CHAOS_TOKEN`).
