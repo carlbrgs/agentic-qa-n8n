@@ -26,7 +26,13 @@ MIN_INTERVAL = float(os.environ.get("LLM_MIN_INTERVAL_S", "31"))
 MAX_RETRIES = int(os.environ.get("LLM_MAX_RETRIES", "3"))
 RETRY_WAIT = float(os.environ.get("LLM_RETRY_WAIT_S", "31"))
 UPSTREAM_TIMEOUT = float(os.environ.get("LLM_UPSTREAM_TIMEOUT_S", "120"))
+# Temps maximal qu'une requête passe dans la passerelle (file + nouvelles tentatives).
+# Au-delà : réponse 429 immédiate plutôt qu'une attente sans fin côté client.
+MAX_WAIT = float(os.environ.get("LLM_MAX_WAIT_S", "150"))
 PORT = int(os.environ.get("PORT", "8080"))
+# Si défini, remplace le champ "model" envoyé par n8n : changer de fournisseur
+# (OVH Mistral, Groq...) ne demande alors aucune modification des workflows.
+MODEL = os.environ.get("LLM_MODEL", "").strip()
 
 _turn = threading.Lock()  # un seul appel amont à la fois
 _last_call = 0.0
@@ -40,6 +46,7 @@ _metrics = {
     "upstream_calls": 0,
     "prompt_tokens": 0,
     "completion_tokens": 0,
+    "gave_up": 0,
 }
 _ssl = ssl.create_default_context()
 
@@ -100,6 +107,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _give_up(self, reason, t_in, retries=0):
+        with _metrics_lock:
+            _metrics["requests"][429] = _metrics["requests"].get(429, 0) + 1
+            _metrics["gave_up"] += 1
+        _log(event="give_up", path=self.path, reason=reason, retries=retries, total_s=round(time.monotonic() - t_in, 1))
+        msg = json.dumps({"error": {"message": f"llm-gateway: {reason} (limite gratuite du fournisseur), réessayer plus tard",
+                                    "type": "rate_limit"}}).encode()
+        self._send(429, msg)
+
     def do_GET(self):
         if self.path == "/health":
             return self._send(200, b"ok\n", "text/plain")
@@ -111,25 +127,42 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith("/v1/"):
             return self._send(404, b'{"error":"not found"}')
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if MODEL:
+            try:
+                payload = json.loads(body)
+                payload["model"] = MODEL
+                body = json.dumps(payload).encode()
+            except (ValueError, TypeError):
+                pass
         t_in = time.monotonic()
         retries = 0
-        with _turn:
+        deadline = t_in + MAX_WAIT
+        if not _turn.acquire(timeout=MAX_WAIT):
+            _count("queue_seconds", time.monotonic() - t_in)
+            return self._give_up("file d'attente pleine", t_in)
+        try:
             queued = time.monotonic() - t_in
             _count("queue_seconds", queued)
             while True:
+                if time.monotonic() + max(0.0, _last_call + MIN_INTERVAL - time.monotonic()) > deadline:
+                    return self._give_up("délai dépassé avant l'appel au fournisseur", t_in, retries)
                 _wait_turn()
                 status, data, hdrs = _call_upstream(self.path, body, self.headers.get("Content-Type"))
                 if status != 429 or retries >= MAX_RETRIES:
                     break
+                wait = max(_retry_after(hdrs), MIN_INTERVAL)
+                if time.monotonic() + wait > deadline:
+                    break  # on renvoie le 429 du fournisseur tout de suite
                 retries += 1
                 _count("upstream_429")
                 _count("retries")
-                wait = _retry_after(hdrs)
                 _log(event="retry", path=self.path, status=429, attempt=retries, wait_s=wait)
                 # _wait_turn() respecte déjà MIN_INTERVAL ; on attend le reste si Retry-After est plus long.
                 extra = wait - MIN_INTERVAL
                 if extra > 0:
                     time.sleep(extra)
+        finally:
+            _turn.release()
         if status == 429:
             _count("upstream_429")
         usage = {}
@@ -159,6 +192,7 @@ def _render_metrics():
     for name, key, kind, help_ in [
         ("llm_gateway_upstream_429_total", "upstream_429", "counter", "Réponses 429 du fournisseur."),
         ("llm_gateway_retries_total", "retries", "counter", "Nouvelles tentatives après un 429."),
+        ("llm_gateway_gave_up_total", "gave_up", "counter", "Requêtes abandonnées (délai LLM_MAX_WAIT_S dépassé)."),
         ("llm_gateway_queue_seconds_total", "queue_seconds", "counter", "Temps passé dans la file d'attente."),
         ("llm_gateway_upstream_seconds_total", "upstream_seconds", "counter", "Temps passé à attendre le fournisseur."),
         ("llm_gateway_upstream_calls_total", "upstream_calls", "counter", "Appels envoyés au fournisseur."),
@@ -170,5 +204,6 @@ def _render_metrics():
 
 
 if __name__ == "__main__":
-    _log(event="start", upstream=UPSTREAM, anonymous=not AUTH, min_interval_s=MIN_INTERVAL, max_retries=MAX_RETRIES)
+    _log(event="start", upstream=UPSTREAM, anonymous=not AUTH, min_interval_s=MIN_INTERVAL,
+         max_retries=MAX_RETRIES, max_wait_s=MAX_WAIT, model=MODEL or "(celui de n8n)")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

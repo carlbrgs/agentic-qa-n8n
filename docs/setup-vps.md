@@ -117,29 +117,30 @@ make chaos-start         # relance demo-app
 
 ## 8. Importer les agents dans n8n
 
-Si ton `.env` date d'avant les agents, compare-le à `.env.example` : il faut
-`AIOPS_WEBHOOK_TOKEN` (`openssl rand -hex 24`), `LLM_UPSTREAM`, `LLM_UPSTREAM_AUTH=`
-(vide pour le mode anonyme), `LLM_MIN_INTERVAL_S=31` et `LLM_MAX_RETRIES=3`.
-`LLM_BASE_URL`, `LLM_API_KEY` et `LLM_UPSTREAM_HOST` ne servent plus.
+Le LLM du système testé est **gpt-oss-20b chez Groq** (offre gratuite : 30 requêtes
+par minute, 1 000 par jour). Crée une clé sur console.groq.com (API Keys, sans carte
+bancaire) et reprends le bloc « LLM du système testé » de `.env.example` dans ton
+`.env`, avec `LLM_UPSTREAM_AUTH=Bearer <ta clé>`. Vérifie aussi que
+`AIOPS_WEBHOOK_TOKEN` est rempli (`openssl rand -hex 24`).
 
 ```bash
 make up          # démarre aussi le conteneur llm-gateway
 make n8n-import
 ```
 
-Pourquoi une passerelle (`sut/llm-gateway/gateway.py`, Python sans dépendance) :
+n8n n'appelle jamais le fournisseur directement : il passe par `llm-gateway`
+(`sut/llm-gateway/gateway.py`, Python sans dépendance), qui :
 
-- le mode anonyme d'OVH refuse toute requête qui porte un en-tête `Authorization`,
-  or le nœud OpenAI de n8n en envoie toujours un : la passerelle le retire ;
-- le mode gratuit est limité à 2 requêtes par minute, et l'orchestrateur fait
-  au moins 2 appels par question (choisir un outil, puis conclure) : la passerelle
-  fait passer les appels un par un, espacés de 31 s, et réessaie après un 429 ;
-- chaque appel est journalisé (`docker compose logs llm-gateway`) et compté dans
+- met la vraie clé et le vrai modèle (`LLM_UPSTREAM_AUTH`, `LLM_MODEL`) : changer de
+  fournisseur ne demande que de modifier `.env` puis `make up` ;
+- espace les appels (`LLM_MIN_INTERVAL_S`), réessaie après un 429 et abandonne
+  proprement au bout de `LLM_MAX_WAIT_S` secondes ;
+- journalise chaque appel (`docker compose logs llm-gateway`) et expose des métriques
   Prometheus (`llm_gateway_*` : 429, attente, jetons consommés).
 
-Conséquence : une question à l'orchestrateur prend de 30 s à 2 min. Pour changer
-de fournisseur (Groq, Ollama, OVH avec clé), modifier `LLM_UPSTREAM*`, mettre
-`LLM_MIN_INTERVAL_S=0`, puis `make up`.
+Option benchmark : Mistral Small 3.2 chez OVH en mode anonyme (bloc commenté de
+`.env.example`). Gratuit mais limité à 2 requêtes par minute : une question prend
+alors de 30 s à 2 min et échoue souvent ; à réserver aux comparaisons ponctuelles.
 
 Le script crée deux credentials (le LLM, via la passerelle, et le jeton des webhooks),
 importe les 4 workflows et les publie. Il est relançable : les identifiants sont fixes.
@@ -152,7 +153,7 @@ source .env
 # Sous-agent monitoring seul (sans LLM)
 curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:5679/webhook/aiops/test/monitoring -d '{"metric":"service_up","service":"demo-app"}'
-# Orchestrateur complet (appelle Mistral, 30 s à 2 min en mode gratuit)
+# Orchestrateur complet (appelle le LLM, quelques secondes avec Groq)
 curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:5679/webhook/aiops/ask -d '{"question":"Est-ce que demo-app va bien ?"}'
 ```
@@ -160,7 +161,7 @@ curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/j
 La réponse de l'orchestrateur contient `output` (le diagnostic) et
 `intermediateSteps` (les outils appelés et leurs résultats) : c'est ce que les
 tests de trajectoire liront. En cas d'échec, la réponse est un HTTP 502
-`{error, executionId}` (par exemple `Rate limit reached` si OVH refuse encore).
+`{error, executionId}` (par exemple `Rate limit reached` si le quota du fournisseur est épuisé).
 
 ## Mémoire mesurée
 

@@ -109,10 +109,12 @@ services:
     restart: unless-stopped
     command: ["python", "-u", "/app/gateway.py"]
     environment:
-      LLM_UPSTREAM: ${LLM_UPSTREAM:-https://oai.endpoints.kepler.ai.cloud.ovh.net}
+      LLM_UPSTREAM: ${LLM_UPSTREAM:-https://api.groq.com/openai}
       LLM_UPSTREAM_AUTH: ${LLM_UPSTREAM_AUTH:-}
-      LLM_MIN_INTERVAL_S: ${LLM_MIN_INTERVAL_S:-31}
+      LLM_MIN_INTERVAL_S: ${LLM_MIN_INTERVAL_S:-2}
       LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-3}
+      LLM_MAX_WAIT_S: ${LLM_MAX_WAIT_S:-150}
+      LLM_MODEL: ${LLM_MODEL:-}
     volumes:
       - ./sut/llm-gateway/gateway.py:/app/gateway.py:ro
     networks: [aiops]
