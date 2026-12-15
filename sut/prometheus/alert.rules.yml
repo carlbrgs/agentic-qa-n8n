@@ -1,0 +1,42 @@
+groups:
+  - name: aiops
+    rules:
+      - alert: ServiceDown
+        expr: up{job="demo-app"} == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} ne répond plus"
+
+      - alert: HighCPU
+        expr: 100 - avg(rate(node_cpu_seconds_total{mode="idle"}[2m])) * 100 > 85
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU du VPS au-dessus de 85 %"
+
+      - alert: HighMemory
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RAM du VPS au-dessus de 90 %"
+
+      - alert: DiskAlmostFull
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disque / rempli à plus de 85 %"
+
+      - alert: HighErrorRate
+        expr: sum(rate(demo_http_requests_total{status=~"5.."}[1m])) / clamp_min(sum(rate(demo_http_requests_total[1m])), 1e-9) > 0.2
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Plus de 20 % d'erreurs 5xx sur demo-app"

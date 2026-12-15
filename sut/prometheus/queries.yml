@@ -1,0 +1,40 @@
+# Catalogue fermé des requêtes PromQL utilisables par l'agent monitoring.
+# Le LLM choisit une clé, il n'écrit jamais de PromQL lui-même : cela limite
+# les hallucinations et donne une vérité terrain aux tests d'exactitude.
+#
+# {service} est remplacé par le nom du job Prometheus (ex. demo-app).
+
+cpu_percent:
+  description: "Utilisation CPU du VPS, en %"
+  query: '100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100'
+  unit: "%"
+
+memory_percent:
+  description: "Utilisation RAM du VPS, en %"
+  query: '(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100'
+  unit: "%"
+
+disk_percent:
+  description: "Utilisation du disque /, en %"
+  query: '(1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100'
+  unit: "%"
+
+service_up:
+  description: "1 si le service répond au scrape, 0 sinon"
+  query: 'up{job="{service}"}'
+  unit: "bool"
+
+service_availability_24h:
+  description: "Disponibilité du service sur 24 h, en %"
+  query: 'avg_over_time(up{job="{service}"}[24h]) * 100'
+  unit: "%"
+
+service_error_rate:
+  description: "Part des réponses 5xx sur 5 min, en %"
+  query: 'sum(rate(demo_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(demo_http_requests_total[5m])), 1e-9) * 100'
+  unit: "%"
+
+active_alerts:
+  description: "Alertes actuellement actives"
+  query: 'ALERTS{alertstate="firing"}'
+  unit: "list"

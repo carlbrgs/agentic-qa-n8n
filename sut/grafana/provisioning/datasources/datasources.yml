@@ -1,0 +1,27 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+
+  - name: AIOps Postgres
+    uid: aiops-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: $AIOPS_PG_USER
+    jsonData:
+      database: aiops
+      sslmode: disable
+    secureJsonData:
+      password: $AIOPS_PG_PASSWORD
