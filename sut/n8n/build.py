@@ -204,13 +204,14 @@ def orchestrator():
             "onError": "continueErrorOutput",
         },
         {
-            "id": "llm-id", "name": "Mistral Small 3.2 (OVH)", "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+            "id": "llm-id", "name": "LLM (via llm-gateway)", "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
             "typeVersion": 1.2, "position": [360, 220],
             "parameters": {
-                "model": {"__rl": True, "mode": "id", "value": "Mistral-Small-3.2-24B-Instruct-2506"},
-                # timeout long : la passerelle met les appels en file pour respecter 2 req/min.
+                "model": {"__rl": True, "mode": "id", "value": "Mistral-Small-3.2-24B-Instruct-2506"},  # remplacé par LLM_MODEL dans la passerelle
+                # maxTokens 2000 : gpt-oss raisonne avant de répondre, 800 pouvait tronquer la réponse.
+                # timeout long : la passerelle peut mettre les appels en file (quota gratuit).
                 # maxRetries 1 : les 429 sont déjà réessayés par la passerelle.
-                "options": {"temperature": 0, "maxTokens": 800, "timeout": 300000, "maxRetries": 1},
+                "options": {"temperature": 0, "maxTokens": 2000, "timeout": 300000, "maxRetries": 1},
             },
             "credentials": {"openAiApi": CRED_LLM},
         },
@@ -258,7 +259,7 @@ def orchestrator():
         [{"node": "Répondre", "type": "main", "index": 0}],
         [{"node": "Répondre (erreur)", "type": "main", "index": 0}],
     ]}
-    conns["Mistral Small 3.2 (OVH)"] = {"ai_languageModel": [[{"node": "Orchestrateur", "type": "ai_languageModel", "index": 0}]]}
+    conns["LLM (via llm-gateway)"] = {"ai_languageModel": [[{"node": "Orchestrateur", "type": "ai_languageModel", "index": 0}]]}
     conns["get_metric"] = {"ai_tool": [[{"node": "Orchestrateur", "type": "ai_tool", "index": 0}]]}
     conns["read_logs"] = {"ai_tool": [[{"node": "Orchestrateur", "type": "ai_tool", "index": 0}]]}
     return workflow(WF_ORCHESTRATOR, "AIOps · Orchestrateur", nodes, conns)

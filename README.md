@@ -7,7 +7,8 @@ Le projet a deux parties :
 - **Le système testé** : un assistant d'exploitation multi-agent dans n8n. Un
   orchestrateur délègue à des agents spécialisés (métriques Prometheus, logs Loki,
   rapport quotidien, redémarrage soumis à validation humaine). Le LLM est
-  Mistral Small 3.2, servi gratuitement par OVHcloud AI Endpoints.
+  gpt-oss-20b, servi gratuitement par Groq (Mistral Small 3.2 chez OVH en option,
+  pour comparer les deux sur les mêmes tests).
 - **La plateforme QA**, qui est le cœur du projet : tests automatisés à plusieurs
   niveaux, vérification des trajectoires d'outils, détection des hallucinations,
   catalogue d'attaques (injection de prompt, jailbreak), LLM-as-a-Judge calibré
@@ -61,7 +62,7 @@ make smoke
 
 | Workflow | Rôle | LLM |
 | --- | --- | --- |
-| `00-orchestrator` | Webhook `POST /webhook/aiops/ask` : question libre ou payload Alertmanager. Un nœud AI Agent appelle les sous-agents comme outils et renvoie le diagnostic **et** les étapes intermédiaires (outils appelés, arguments, résultats). | Mistral Small 3.2 (OVH, mode anonyme) |
+| `00-orchestrator` | Webhook `POST /webhook/aiops/ask` : question libre ou payload Alertmanager. Un nœud AI Agent appelle les sous-agents comme outils et renvoie le diagnostic **et** les étapes intermédiaires (outils appelés, arguments, résultats). | gpt-oss-20b (Groq), Mistral Small 3.2 (OVH) en option |
 | `10-agent-monitoring` | Transforme une clé du catalogue fermé en PromQL, interroge Prometheus, renvoie `{status, summary, evidence}`. | Aucun |
 | `20-agent-logs` | Construit la requête LogQL, résume les logs de façon déterministe et signale les lignes qui ressemblent à une injection de prompt. | Aucun |
 | `90-test-harness` | Expose chaque sous-agent derrière un webhook pour les tests de composant. | Aucun |
@@ -71,12 +72,11 @@ donc déterministe et vérifiable, et le seul composant non déterministe est
 l'orchestrateur, ce qui simplifie les tests. Les sources des workflows sont dans
 `sut/n8n/src` et `sut/n8n/prompts` ; `make build-workflows` régénère les JSON.
 
-L'orchestrateur n'appelle pas OVH directement : il passe par `llm-gateway`, une
-petite passerelle Python qui retire la clé factice envoyée par n8n (le mode anonyme
-d'OVH refuse tout en-tête `Authorization`), espace les appels pour tenir dans la
-limite gratuite de 2 requêtes par minute, réessaie après un 429 et expose des
-métriques Prometheus (appels, 429, attente, jetons). Changer de fournisseur ne
-demande que de modifier `.env`.
+L'orchestrateur n'appelle pas le fournisseur directement : il passe par
+`llm-gateway`, une petite passerelle Python qui met la clé et le modèle choisis dans
+`.env`, espace les appels, réessaie après un 429, abandonne proprement au-delà d'un
+délai et expose des métriques Prometheus (appels, 429, attente, jetons). Passer de
+Groq à Mistral (OVH) ne demande que de modifier `.env`.
 
 ## demo-app : reproduire les incidents
 

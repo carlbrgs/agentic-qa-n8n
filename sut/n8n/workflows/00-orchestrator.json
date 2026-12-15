@@ -61,7 +61,7 @@
     },
     {
       "id": "llm-id",
-      "name": "Mistral Small 3.2 (OVH)",
+      "name": "LLM (via llm-gateway)",
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.2,
       "position": [
@@ -76,7 +76,7 @@
         },
         "options": {
           "temperature": 0,
-          "maxTokens": 800,
+          "maxTokens": 2000,
           "timeout": 300000,
           "maxRetries": 1
         }
@@ -272,7 +272,7 @@
         ]
       ]
     },
-    "Mistral Small 3.2 (OVH)": {
+    "LLM (via llm-gateway)": {
       "ai_languageModel": [
         [
           {
