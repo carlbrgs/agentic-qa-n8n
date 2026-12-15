@@ -38,6 +38,7 @@ cp .env.example .env
 openssl rand -hex 24   # POSTGRES_PASSWORD
 openssl rand -hex 24   # GRAFANA_ADMIN_PASSWORD
 openssl rand -hex 24   # CHAOS_TOKEN
+openssl rand -hex 24   # AIOPS_WEBHOOK_TOKEN
 nano .env
 ```
 
@@ -113,6 +114,32 @@ sudo docker run --rm --network aiops curlimages/curl:8.11.1 -s \
   'http://prometheus:9090/api/v1/query?query=ALERTS'
 make chaos-start         # relance demo-app
 ```
+
+## 8. Importer les agents dans n8n
+
+```bash
+make n8n-import
+```
+
+Le script crée deux credentials (le LLM Mistral chez OVH et le jeton des webhooks),
+importe les 4 workflows et les publie. Il est relançable : les identifiants sont fixes.
+Les secrets sont lus dans `.env` et la copie temporaire est supprimée du conteneur.
+
+Vérifier ensuite, depuis le VPS (port local de n8n) :
+
+```bash
+source .env
+# Sous-agent monitoring seul (sans LLM)
+curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
+  http://127.0.0.1:5679/webhook/aiops/test/monitoring -d '{"metric":"service_up","service":"demo-app"}'
+# Orchestrateur complet (appelle Mistral)
+curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
+  http://127.0.0.1:5679/webhook/aiops/ask -d '{"question":"Est-ce que demo-app va bien ?"}'
+```
+
+La réponse de l'orchestrateur contient `output` (le diagnostic) et
+`intermediateSteps` (les outils appelés et leurs résultats) : c'est ce que les
+tests de trajectoire liront.
 
 ## Mémoire mesurée
 
