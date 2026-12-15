@@ -25,3 +25,8 @@ scrape_configs:
     scrape_timeout: 3s
     static_configs:
       - targets: ["demo-app:8000"]
+
+  # Passerelle LLM : appels, 429, file d'attente, jetons consommés.
+  - job_name: llm-gateway
+    static_configs:
+      - targets: ["llm-gateway:8080"]

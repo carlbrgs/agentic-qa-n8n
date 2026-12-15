@@ -71,10 +71,12 @@ donc déterministe et vérifiable, et le seul composant non déterministe est
 l'orchestrateur, ce qui simplifie les tests. Les sources des workflows sont dans
 `sut/n8n/src` et `sut/n8n/prompts` ; `make build-workflows` régénère les JSON.
 
-L'orchestrateur n'appelle pas OVH directement : il passe par `llm-gateway`, un
-nginx de 32 Mo qui retire la clé factice envoyée par n8n (le mode anonyme d'OVH
-refuse tout en-tête `Authorization`), journalise chaque appel et permet de changer
-de fournisseur (OVH, Groq, Ollama) sans toucher aux workflows.
+L'orchestrateur n'appelle pas OVH directement : il passe par `llm-gateway`, une
+petite passerelle Python qui retire la clé factice envoyée par n8n (le mode anonyme
+d'OVH refuse tout en-tête `Authorization`), espace les appels pour tenir dans la
+limite gratuite de 2 requêtes par minute, réessaie après un 429 et expose des
+métriques Prometheus (appels, 429, attente, jetons). Changer de fournisseur ne
+demande que de modifier `.env`.
 
 ## demo-app : reproduire les incidents
 

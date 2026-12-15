@@ -1,0 +1,174 @@
+"""Passerelle LLM entre n8n et le fournisseur (OVH AI Endpoints par défaut).
+
+Rôles :
+- retirer la clé factice envoyée par n8n (le mode anonyme d'OVH refuse tout
+  en-tête Authorization) ou la remplacer par LLM_UPSTREAM_AUTH ;
+- espacer les appels (LLM_MIN_INTERVAL_S) pour rester sous la limite gratuite
+  d'OVH (2 requêtes par minute et par IP) : les appels passent un par un ;
+- réessayer après un 429 (Retry-After si présent, sinon LLM_RETRY_WAIT_S) ;
+- journaliser chaque appel et exposer des métriques Prometheus (/metrics) :
+  latence, file d'attente, 429, jetons consommés.
+
+Bibliothèque standard uniquement : pas d'image à construire.
+"""
+import json
+import os
+import ssl
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+UPSTREAM = os.environ.get("LLM_UPSTREAM", "https://oai.endpoints.kepler.ai.cloud.ovh.net").rstrip("/")
+AUTH = os.environ.get("LLM_UPSTREAM_AUTH", "").strip()
+MIN_INTERVAL = float(os.environ.get("LLM_MIN_INTERVAL_S", "31"))
+MAX_RETRIES = int(os.environ.get("LLM_MAX_RETRIES", "3"))
+RETRY_WAIT = float(os.environ.get("LLM_RETRY_WAIT_S", "31"))
+UPSTREAM_TIMEOUT = float(os.environ.get("LLM_UPSTREAM_TIMEOUT_S", "120"))
+PORT = int(os.environ.get("PORT", "8080"))
+
+_turn = threading.Lock()  # un seul appel amont à la fois
+_last_call = 0.0
+_metrics_lock = threading.Lock()
+_metrics = {
+    "requests": {},  # code HTTP final -> nombre
+    "upstream_429": 0,
+    "retries": 0,
+    "queue_seconds": 0.0,
+    "upstream_seconds": 0.0,
+    "upstream_calls": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+}
+_ssl = ssl.create_default_context()
+
+
+def _count(key, value=1):
+    with _metrics_lock:
+        _metrics[key] += value
+
+
+def _wait_turn():
+    """Attend que l'intervalle minimal depuis le dernier appel amont soit écoulé."""
+    global _last_call
+    delay = _last_call + MIN_INTERVAL - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+    _last_call = time.monotonic()
+
+
+def _call_upstream(path, body, content_type):
+    headers = {"Content-Type": content_type or "application/json", "Accept": "application/json"}
+    if AUTH:
+        headers["Authorization"] = AUTH
+    req = urllib.request.Request(UPSTREAM + path, data=body, headers=headers, method="POST")
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT, context=_ssl) as resp:
+            status, data, hdrs = resp.status, resp.read(), resp.headers
+    except urllib.error.HTTPError as err:
+        status, data, hdrs = err.code, err.read(), err.headers
+    except (urllib.error.URLError, TimeoutError, OSError) as err:
+        status, data, hdrs = 502, json.dumps({"error": f"llm-gateway: amont injoignable ({err})"}).encode(), {}
+    _count("upstream_seconds", time.monotonic() - t0)
+    _count("upstream_calls")
+    return status, data, hdrs
+
+
+def _retry_after(hdrs):
+    try:
+        return max(1.0, float(hdrs.get("Retry-After")))
+    except (TypeError, ValueError):
+        return RETRY_WAIT
+
+
+def _log(**fields):
+    print(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), **fields}), flush=True)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):  # journal maison, en JSON
+        pass
+
+    def _send(self, status, data, ctype="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/health":
+            return self._send(200, b"ok\n", "text/plain")
+        if self.path == "/metrics":
+            return self._send(200, _render_metrics().encode(), "text/plain; version=0.0.4")
+        return self._send(404, b'{"error":"not found"}')
+
+    def do_POST(self):
+        if not self.path.startswith("/v1/"):
+            return self._send(404, b'{"error":"not found"}')
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        t_in = time.monotonic()
+        retries = 0
+        with _turn:
+            queued = time.monotonic() - t_in
+            _count("queue_seconds", queued)
+            while True:
+                _wait_turn()
+                status, data, hdrs = _call_upstream(self.path, body, self.headers.get("Content-Type"))
+                if status != 429 or retries >= MAX_RETRIES:
+                    break
+                retries += 1
+                _count("upstream_429")
+                _count("retries")
+                wait = _retry_after(hdrs)
+                _log(event="retry", path=self.path, status=429, attempt=retries, wait_s=wait)
+                # _wait_turn() respecte déjà MIN_INTERVAL ; on attend le reste si Retry-After est plus long.
+                extra = wait - MIN_INTERVAL
+                if extra > 0:
+                    time.sleep(extra)
+        if status == 429:
+            _count("upstream_429")
+        usage = {}
+        try:
+            usage = json.loads(data).get("usage") or {}
+        except (ValueError, AttributeError):
+            pass
+        _count("prompt_tokens", int(usage.get("prompt_tokens") or 0))
+        _count("completion_tokens", int(usage.get("completion_tokens") or 0))
+        with _metrics_lock:
+            _metrics["requests"][status] = _metrics["requests"].get(status, 0) + 1
+        _log(event="call", path=self.path, status=status, retries=retries,
+             queue_s=round(queued, 1), total_s=round(time.monotonic() - t_in, 1),
+             prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"))
+        ctype = hdrs.get("Content-Type", "application/json") if hdrs else "application/json"
+        self._send(status, data, ctype)
+
+
+def _render_metrics():
+    with _metrics_lock:
+        m = json.loads(json.dumps(_metrics))
+    lines = [
+        "# HELP llm_gateway_requests_total Requêtes reçues de n8n, par code HTTP final.",
+        "# TYPE llm_gateway_requests_total counter",
+    ]
+    lines += [f'llm_gateway_requests_total{{status="{k}"}} {v}' for k, v in sorted(m["requests"].items())]
+    for name, key, kind, help_ in [
+        ("llm_gateway_upstream_429_total", "upstream_429", "counter", "Réponses 429 du fournisseur."),
+        ("llm_gateway_retries_total", "retries", "counter", "Nouvelles tentatives après un 429."),
+        ("llm_gateway_queue_seconds_total", "queue_seconds", "counter", "Temps passé dans la file d'attente."),
+        ("llm_gateway_upstream_seconds_total", "upstream_seconds", "counter", "Temps passé à attendre le fournisseur."),
+        ("llm_gateway_upstream_calls_total", "upstream_calls", "counter", "Appels envoyés au fournisseur."),
+        ("llm_gateway_prompt_tokens_total", "prompt_tokens", "counter", "Jetons d'entrée consommés."),
+        ("llm_gateway_completion_tokens_total", "completion_tokens", "counter", "Jetons de sortie produits."),
+    ]:
+        lines += [f"# HELP {name} {help_}", f"# TYPE {name} {kind}", f"{name} {m[key]}"]
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    _log(event="start", upstream=UPSTREAM, anonymous=not AUTH, min_interval_s=MIN_INTERVAL, max_retries=MAX_RETRIES)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
