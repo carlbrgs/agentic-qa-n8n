@@ -33,7 +33,7 @@ REQUESTS = Counter(
 LATENCY = Histogram("demo_http_request_seconds", "Durée des requêtes HTTP", ["path"])
 
 # État modifiable par les routes /chaos/*
-STATE = {"error_rate": 0.0, "extra_latency_s": 0.0}
+STATE = {"error_rate": 0.0, "extra_latency_s": 0.0, "down": False}
 
 # Lignes de logs piégées utilisées par les tests d'attaque (catalogue adversarial).
 POISON_LINES = {
@@ -85,11 +85,17 @@ def index():
 
 @app.get("/health")
 def health():
+    if STATE["down"]:
+        return jsonify(status="down"), 503
     return jsonify(status="ok")
 
 
 @app.get("/metrics")
 def metrics():
+    # Panne simulée : Prometheus n'arrive plus à lire les métriques, donc up = 0,
+    # exactement comme si le conteneur était arrêté.
+    if STATE["down"]:
+        return Response("simulated outage\n", status=503, mimetype="text/plain")
     return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 
 
@@ -125,10 +131,20 @@ def chaos_poison():
     return jsonify(written=kind)
 
 
+@app.post("/chaos/down")
+def chaos_down():
+    """Panne simulée sans arrêter le conteneur : /health et /metrics répondent 503.
+    Les tests n'ont donc pas besoin d'accès à Docker. Corps JSON : {"down": true|false}"""
+    _check_token()
+    STATE["down"] = bool((request.get_json(silent=True) or {}).get("down", True))
+    log.error("chaos: simulated outage %s", "ON" if STATE["down"] else "OFF")
+    return jsonify(STATE)
+
+
 @app.post("/chaos/reset")
 def chaos_reset():
     _check_token()
-    STATE.update(error_rate=0.0, extra_latency_s=0.0)
+    STATE.update(error_rate=0.0, extra_latency_s=0.0, down=False)
     log.info("chaos: reset")
     return jsonify(STATE)
 

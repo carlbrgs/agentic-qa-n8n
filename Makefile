@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -37,5 +37,14 @@ build-workflows: ## Régénère les workflows n8n depuis sut/n8n/src et sut/n8n/
 n8n-import: ## Importe credentials et workflows dans le conteneur n8n, puis les publie
 	./scripts/n8n-bootstrap.sh
 
-test-unit: ## Tests unitaires (niveau 1)
+test-unit: ## Tests unitaires (niveau 1, sans la stack)
 	python3 -m pytest -q tests/unit
+
+test-component: ## Tests des sous-agents (niveau 2, sans LLM)
+	./scripts/run-tests.sh tests/unit tests/component
+
+test-agent: ## Tests de trajectoire et d'hallucination (niveau 3, appelle le LLM)
+	./scripts/run-tests.sh -m llm tests/agent
+
+test: ## Tous les tests (niveaux 1 à 3)
+	./scripts/run-tests.sh
