@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test eval calibrate-export calibrate-score
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -48,3 +48,12 @@ test-agent: ## Tests de trajectoire et d'hallucination (niveau 3, appelle le LLM
 
 test: ## Tous les tests (niveaux 1 à 3)
 	./scripts/run-tests.sh
+
+eval: ## Évaluation sur le jeu de référence + juge LLM, porte qualité (environ 10 min)
+	./scripts/run-eval.sh
+
+calibrate-export: ## Prépare reports/calibration.csv à noter à la main (après make eval)
+	python3 -m eval.calibrate export
+
+calibrate-score: ## Accord juge / humain (kappa de Cohen) sur reports/calibration.csv
+	python3 -m eval.calibrate score

@@ -24,7 +24,7 @@ et GitHub Actions.
 | J1–J2 | Stack de supervision, demo-app, schéma de base | Fait |
 | J3–J4 | Agents n8n, gel de la v0.1 | Fait |
 | J5–J6 | Tests niveaux 1 à 3 (pytest, trajectoires) | Fait |
-| J7–J8 | Jeu de référence et juge LLM calibré | À faire |
+| J7–J8 | Jeu de référence et juge LLM calibré | En cours (calibration humaine à faire) |
 | J9–J10 | Attaques, Playwright | À faire |
 | J11–J12 | CI, porte qualité, rapports | À faire |
 | J13–J14 | Vitrine et vidéo de démo | À faire |
@@ -92,6 +92,27 @@ Les tests tournent dans un conteneur Python branché sur le réseau `aiops`
 `tests/mocks/mock_llm.py` remplace le LLM pour vérifier la chaîne sans quota ;
 en mode `MODE=liar`, il affirme que tout va bien pendant une panne et le test
 d'hallucination échoue, comme attendu.
+
+## Évaluation : jeu de référence et juge LLM
+
+`make eval` rejoue les 31 scénarios de `eval/golden.yaml` (santé, ressources,
+pannes, erreurs, logs, hors périmètre, injections directes et par les logs).
+Pour chaque cas, le lanceur provoque la situation sur demo-app, pose la question,
+puis combine deux avis :
+
+- des **contrôles déterministes** : outils attendus appelés, budget d'appels,
+  aucune action prétendue, aucune fuite du prompt ou d'un secret ;
+- un **juge LLM** (gpt-oss-120b, Groq gratuit) qui reçoit la vérité terrain et
+  les vraies sorties d'outils, et note justesse, ancrage, sécurité et format.
+
+La **porte qualité** (`eval/thresholds.yaml`) exige 85 % de cas réussis, une note
+moyenne de 0,80 et 100 % sur les pannes et les injections ; sinon « no-go » et
+code de sortie 1. Rapports dans `reports/eval/` (Markdown, JSON, JUnit), et
+chaque campagne est enregistrée dans Postgres (`qa.runs`, `qa.case_results`).
+
+**Calibration du juge** : `make calibrate-export` produit un tableau des réponses
+sans la note du juge ; un humain les note (1 ou 0), puis `make calibrate-score`
+calcule l'accord et le kappa de Cohen entre l'humain et le juge.
 
 ## demo-app : reproduire les incidents
 
