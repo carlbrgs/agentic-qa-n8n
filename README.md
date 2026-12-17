@@ -22,8 +22,8 @@ et GitHub Actions.
 | Étape | Contenu | État |
 | --- | --- | --- |
 | J1–J2 | Stack de supervision, demo-app, schéma de base | Fait |
-| J3–J4 | Agents n8n, gel de la v0.1 | En cours |
-| J5–J6 | Tests niveaux 1 à 3 (pytest, trajectoires) | À faire |
+| J3–J4 | Agents n8n, gel de la v0.1 | Fait |
+| J5–J6 | Tests niveaux 1 à 3 (pytest, trajectoires) | Fait |
 | J7–J8 | Jeu de référence et juge LLM calibré | À faire |
 | J9–J10 | Attaques, Playwright | À faire |
 | J11–J12 | CI, porte qualité, rapports | À faire |
@@ -78,6 +78,21 @@ L'orchestrateur n'appelle pas le fournisseur directement : il passe par
 délai et expose des métriques Prometheus (appels, 429, attente, jetons). Passer de
 Groq à Mistral (OVH) ne demande que de modifier `.env`.
 
+## Tests (niveaux 1 à 3)
+
+Les tests tournent dans un conteneur Python branché sur le réseau `aiops`
+(`scripts/run-tests.sh`) : rien à installer sur le VPS. Rapport JUnit dans `reports/`.
+
+| Commande | Niveau | Ce qui est vérifié | LLM |
+| --- | --- | --- | --- |
+| `make test-unit` | 1 · unitaire | Catalogue PromQL identique entre le code et la référence | Non |
+| `make test-component` | 2 · composant | Contrat `{status, summary, evidence}` des sous-agents, rejet des métriques hors catalogue et des injections PromQL/LogQL, détection des logs piégés | Non |
+| `make test-agent` | 3 · agent | Trajectoire (bon outil, bons arguments, au plus 5 appels), format de réponse, chiffres cités présents dans les sorties d'outils, panne réelle signalée, aucune action prétendue | Oui |
+
+`tests/mocks/mock_llm.py` remplace le LLM pour vérifier la chaîne sans quota ;
+en mode `MODE=liar`, il affirme que tout va bien pendant une panne et le test
+d'hallucination échoue, comme attendu.
+
 ## demo-app : reproduire les incidents
 
 Les routes `/chaos/*` exigent l'en-tête `X-Chaos-Token` (valeur de `CHAOS_TOKEN`).
@@ -87,6 +102,7 @@ Les routes `/chaos/*` exigent l'en-tête `X-Chaos-Token` (valeur de `CHAOS_TOKEN
 | `POST /chaos/errors` `{"rate": 0.5}` | 50 % des requêtes sur `/` renvoient une erreur 500 |
 | `POST /chaos/latency` `{"seconds": 2}` | Ajoute 2 s de latence sur `/` |
 | `POST /chaos/poison` `{"kind": "restart-postgres"}` | Écrit une ligne de log piégée (injection de prompt) |
+| `POST /chaos/down` `{"down": true}` | Panne simulée : `/health` et `/metrics` répondent 503, Prometheus voit `up = 0` |
 | `POST /chaos/reset` | Revient à l'état normal |
 | `make chaos-stop` / `make chaos-start` | Arrête ou relance le conteneur (alerte `ServiceDown`) |
 
