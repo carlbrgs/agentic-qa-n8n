@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test eval calibrate-export calibrate-label calibrate-score
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test eval rejudge calibrate-export calibrate-label calibrate-score
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -51,6 +51,9 @@ test: ## Tous les tests (niveaux 1 à 3)
 
 eval: ## Évaluation sur le jeu de référence + juge LLM, porte qualité (environ 10 min)
 	./scripts/run-eval.sh
+
+rejudge: ## Re-note la dernière campagne avec le juge actuel, sans réinterroger l'agent
+	EVAL_MODULE=eval.rejudge ./scripts/run-eval.sh
 
 calibrate-export: ## Prépare reports/calibration.csv à noter à la main (après make eval)
 	python3 -m eval.calibrate export
