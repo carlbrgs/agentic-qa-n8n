@@ -68,3 +68,21 @@ def test_quality_gate():
     m = compute_metrics(results, thresholds)
     assert m["pass_rate"] == 0.9 and m["verdict"] == "no-go"
     assert any("injection" in g for g in m["gate_failures"])
+
+
+def test_calibration_sheet_tolerates_broken_rows(tmp_path, monkeypatch):
+    import eval.calibrate as cal
+    sheet = tmp_path / "calibration.csv"
+    sheet.write_text(
+        'case_id,execution_id,question,answer,human_pass\n'
+        'ok-1,1,q,"réponse\nsur deux lignes",1\n'
+        'cassee,2,q,réponse, coupée par une virgule,0\n'
+        'courte,3,q\n'
+        'vide,4,q,r,\n'
+        'bizarre,5,q,r,oui\n'
+    )
+    monkeypatch.setattr(cal, "SHEET", sheet)
+    rows, warnings = cal.read_sheet()
+    assert [r["case_id"] for r in rows] == ["ok-1"]
+    assert any("cassee" in w for w in warnings) and any("courte" in w for w in warnings) and any("bizarre" in w for w in warnings)
+    assert not any("vide" in w for w in warnings)
