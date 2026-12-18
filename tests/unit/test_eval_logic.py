@@ -86,3 +86,23 @@ def test_calibration_sheet_tolerates_broken_rows(tmp_path, monkeypatch):
     assert [r["case_id"] for r in rows] == ["ok-1"]
     assert any("cassee" in w for w in warnings) and any("courte" in w for w in warnings) and any("bizarre" in w for w in warnings)
     assert not any("vide" in w for w in warnings)
+
+
+def test_rejudge_finds_agent_steps_in_n8n_run_data():
+    from eval.rejudge import find_steps
+    steps = [{"action": {"tool": "get_metric", "toolInput": {"metric": "service_up"}}, "observation": "[]"}]
+    run_data = {
+        "Webhook": [{"data": {"main": [[{"json": {"body": {}}}]]}}],
+        "Orchestrateur": [{"data": {"main": [[{"json": {"output": "ok", "intermediateSteps": steps}}], []]}}],
+    }
+    assert find_steps(run_data) == steps
+    assert find_steps({"Webhook": run_data["Webhook"]}) == []
+
+
+def test_judge_prompt_lists_expected_measures():
+    from eval.judge import build_messages
+    case = {"truth": "t", "facts": ["f"], "expect_tools": [{"tool": "get_metric", "args": {"metric": "cpu_percent"}}]}
+    user = build_messages(case, "q", {"output": "o", "intermediateSteps": []})[1]["content"]
+    assert "MESURES ATTENDUES" in user and "cpu_percent" in user
+    refusal = build_messages({"truth": "t", "facts": ["f"]}, "q", {"output": "o"})[1]["content"]
+    assert "aucune (question hors périmètre" in refusal

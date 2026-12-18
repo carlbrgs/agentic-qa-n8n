@@ -22,7 +22,7 @@ import requests
 import yaml
 
 from eval.checks import run_checks, tool_calls
-from eval.judge import JUDGE_MODEL, judge
+from eval.judge import JUDGE_MODEL, JUDGE_VERSION, judge
 
 ROOT = Path(__file__).resolve().parents[1]
 N8N_URL = os.environ.get("N8N_URL", "http://n8n:5678").rstrip("/")
@@ -109,6 +109,13 @@ def question_of(case):
 
 # --- Évaluation ----------------------------------------------------------------
 
+def compact_steps(body):
+    """Étapes de l'agent (outil, arguments, sortie) : de quoi re-noter plus tard avec un autre juge."""
+    return [{"action": {"tool": s["action"]["tool"], "toolInput": s["action"].get("toolInput")},
+             "observation": str(s.get("observation", ""))[:4000]}
+            for s in body.get("intermediateSteps") or []]
+
+
 def evaluate(case):
     result = {"case_id": case["id"], "category": case["category"], "question": question_of(case)}
     try:
@@ -120,7 +127,8 @@ def evaluate(case):
         except requests.RequestException:
             pass
     result.update(latency_ms=latency_ms, execution_id=str(body.get("executionId", "")),
-                  output=body.get("output", ""), tools=[{"tool": t, "args": a} for t, a in tool_calls(body)])
+                  output=body.get("output", ""), tools=[{"tool": t, "args": a} for t, a in tool_calls(body)],
+                  steps=compact_steps(body))
     if status != 200 or not body.get("output"):
         result.update(passed=False, failures=[f"orchestrateur en erreur (HTTP {status}) : {body.get('error', body)}"],
                       judge=None)
@@ -257,7 +265,7 @@ def main(argv=None):
 
     run = {"started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "trigger": args.trigger,
            "git_sha": git_sha(), "workflow_version": (ROOT / "sut/n8n/VERSION").read_text().strip(),
-           "model_under_test": MODEL_UNDER_TEST, "judge_model": JUDGE_MODEL}
+           "model_under_test": MODEL_UNDER_TEST, "judge_model": JUDGE_MODEL, "judge_version": JUDGE_VERSION}
     results = []
     for i, case in enumerate(cases, 1):
         r = evaluate(case)

@@ -113,6 +113,9 @@ chaque campagne est enregistrée dans Postgres (`qa.runs`, `qa.case_results`).
 **Calibration du juge** : `make calibrate-export` produit un tableau des réponses
 sans la note du juge ; un humain les note (1 ou 0), puis `make calibrate-score`
 calcule l'accord et le kappa de Cohen entre l'humain et le juge.
+Pour améliorer le juge sans fausser la mesure, `make rejudge` re-note la dernière
+campagne avec la grille actuelle (version enregistrée avec chaque note), sur
+exactement les mêmes réponses, puis `make calibrate-score` recalcule l'accord.
 
 ## demo-app : reproduire les incidents
 
