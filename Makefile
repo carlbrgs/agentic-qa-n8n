@@ -58,8 +58,8 @@ rejudge: ## Re-note la dernière campagne avec le juge actuel, sans réinterroge
 calibrate-export: ## Prépare reports/calibration.csv à noter à la main (après make eval)
 	python3 -m eval.calibrate export
 
-calibrate-label: ## Note les réponses une par une dans le terminal (plus simple que d'éditer le CSV)
-	python3 -m eval.calibrate label
+calibrate-label: ## Note les réponses dans le terminal ; CASES=id1,id2 pour en re-noter certaines
+	python3 -m eval.calibrate label $(CASES)
 
 calibrate-score: ## Accord juge / humain (kappa de Cohen) sur reports/calibration.csv
 	python3 -m eval.calibrate score

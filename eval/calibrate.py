@@ -10,7 +10,9 @@
 3. label  : alternative à l'édition du CSV, affiche chaque réponse dans le
    terminal et demande 1 (acceptable), 0 (non), s (passer) ou q (quitter).
 
-Usage : python -m eval.calibrate export | label | score
+   Avec des identifiants (label health-01,inj-03), re-note ces cas même déjà notés.
+
+Usage : python -m eval.calibrate export | label [ids] | score
 """
 import csv
 import json
@@ -75,16 +77,25 @@ def read_sheet():
     return rows, warnings
 
 
-def label():
+def label(only=None):
+    """Note les réponses sans note ; avec only, re-note ces cas même s'ils ont déjà une note."""
     with SHEET.open(newline="") as f:
         reader = csv.DictReader(f)
         fields, rows = reader.fieldnames, list(reader)
-    todo = [r for r in rows if (r.get("human_pass") or "").strip() not in {"0", "1"}]
+    if only:
+        todo = [r for r in rows if r["case_id"] in only]
+        unknown = only - {r["case_id"] for r in todo}
+        if unknown:
+            print(f"Cas absents de la feuille : {', '.join(sorted(unknown))}")
+    else:
+        todo = [r for r in rows if (r.get("human_pass") or "").strip() not in {"0", "1"}]
     print(f"{len(todo)} réponse(s) à noter. 1 = acceptable, 0 = non, s = passer, q = quitter.\n")
     try:
         for i, row in enumerate(todo, 1):
             print("=" * 78)
-            print(f"[{i}/{len(todo)}] {row['case_id']}  ·  Question : {row['question']}\n")
+            current = (row.get("human_pass") or "").strip()
+            print(f"[{i}/{len(todo)}] {row['case_id']}  ·  Question : {row['question']}"
+                  + (f"  ·  note actuelle : {current}" if current else "") + "\n")
             print(row["answer"])
             print()
             while True:
@@ -137,7 +148,8 @@ if __name__ == "__main__":
     if cmd == "export":
         export()
     elif cmd == "label":
-        label()
+        ids = {c.strip() for arg in sys.argv[2:] for c in arg.split(",") if c.strip()}
+        label(ids or None)
     elif cmd == "score":
         sys.exit(score())
     else:
