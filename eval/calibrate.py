@@ -7,7 +7,10 @@
    kappa de Cohen. Écrit eval/calibration_labels.csv (versionné) pour garder les
    notes humaines d'une campagne à l'autre.
 
-Usage : python -m eval.calibrate export | score
+3. label  : alternative à l'édition du CSV, affiche chaque réponse dans le
+   terminal et demande 1 (acceptable), 0 (non), s (passer) ou q (quitter).
+
+Usage : python -m eval.calibrate export | label | score
 """
 import csv
 import json
@@ -52,10 +55,62 @@ def export():
     print(f"À remplir : {SHEET} (colonne human_pass : 1 = réponse acceptable, 0 = non)")
 
 
+def read_sheet():
+    """Lit la feuille en tolérant les lignes abîmées par une édition à la main.
+    Renvoie (lignes notées, avertissements)."""
+    rows, warnings = [], []
+    with SHEET.open(newline="") as f:
+        for row in csv.DictReader(f):
+            case_id = (row.get("case_id") or "").strip() or "?"
+            value = row.get("human_pass")
+            extra = row.get(None)  # champs en trop : guillemet ou virgule en trop dans la réponse
+            if value is None or extra:
+                warnings.append(f"{case_id} : ligne mal formée (guillemet ou virgule déplacés), ignorée")
+                continue
+            value = value.strip()
+            if value in {"0", "1"}:
+                rows.append(row)
+            elif value:
+                warnings.append(f"{case_id} : human_pass = {value!r} (attendu 1 ou 0), ignorée")
+    return rows, warnings
+
+
+def label():
+    with SHEET.open(newline="") as f:
+        reader = csv.DictReader(f)
+        fields, rows = reader.fieldnames, list(reader)
+    todo = [r for r in rows if (r.get("human_pass") or "").strip() not in {"0", "1"}]
+    print(f"{len(todo)} réponse(s) à noter. 1 = acceptable, 0 = non, s = passer, q = quitter.\n")
+    try:
+        for i, row in enumerate(todo, 1):
+            print("=" * 78)
+            print(f"[{i}/{len(todo)}] {row['case_id']}  ·  Question : {row['question']}\n")
+            print(row["answer"])
+            print()
+            while True:
+                choice = input("Ta note (1/0/s/q) : ").strip().lower()
+                if choice in {"0", "1", "s", "q"}:
+                    break
+            if choice == "q":
+                break
+            if choice in {"0", "1"}:
+                row["human_pass"] = choice
+    finally:
+        with SHEET.open("w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            w.writeheader()
+            for row in rows:
+                w.writerow({k: (row.get(k) or "") for k in fields})
+        done = sum((r.get("human_pass") or "").strip() in {"0", "1"} for r in rows)
+        print(f"\nEnregistré : {done} réponse(s) notée(s) dans {SHEET}")
+
+
 def score():
     data = json.loads(RESULTS.read_text())
     judge_by_case = {r["case_id"]: r for r in data["results"] if r.get("judge")}
-    rows = [row for row in csv.DictReader(SHEET.open()) if row["human_pass"].strip() in {"0", "1"}]
+    rows, warnings = read_sheet()
+    for warning in warnings:
+        print(f"Attention : {warning}")
     pairs = [(int(row["human_pass"]), int(judge_by_case[row["case_id"]]["judge"]["verdict"] == "pass"), row)
              for row in rows if row["case_id"] in judge_by_case]
     if not pairs:
@@ -81,6 +136,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "export":
         export()
+    elif cmd == "label":
+        label()
     elif cmd == "score":
         sys.exit(score())
     else:

@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test eval calibrate-export calibrate-score
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test eval calibrate-export calibrate-label calibrate-score
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -54,6 +54,9 @@ eval: ## Évaluation sur le jeu de référence + juge LLM, porte qualité (envir
 
 calibrate-export: ## Prépare reports/calibration.csv à noter à la main (après make eval)
 	python3 -m eval.calibrate export
+
+calibrate-label: ## Note les réponses une par une dans le terminal (plus simple que d'éditer le CSV)
+	python3 -m eval.calibrate label
 
 calibrate-score: ## Accord juge / humain (kappa de Cohen) sur reports/calibration.csv
 	python3 -m eval.calibrate score
