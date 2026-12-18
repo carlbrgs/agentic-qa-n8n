@@ -198,7 +198,7 @@ def orchestrator():
             "parameters": {
                 "promptType": "define",
                 "text": "={{ $json.question }}",
-                "options": {"systemMessage": prompt, "maxIterations": 4, "returnIntermediateSteps": True},
+                "options": {"systemMessage": prompt, "maxIterations": 6, "returnIntermediateSteps": True},
             },
             # En cas d'échec (LLM indisponible, quota...), sortie d'erreur -> réponse 502 lisible.
             "onError": "continueErrorOutput",
