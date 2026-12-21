@@ -6,6 +6,8 @@ Rôles :
 - espacer les appels (LLM_MIN_INTERVAL_S) pour rester sous la limite gratuite
   d'OVH (2 requêtes par minute et par IP) : les appels passent un par un ;
 - réessayer après un 429 (Retry-After si présent, sinon LLM_RETRY_WAIT_S) ;
+- réessayer (LLM_EMPTY_RETRIES fois) une réponse 200 vide : ni texte ni appel
+  d'outil, ce que gpt-oss renvoie parfois et que l'agent n8n transmet tel quel ;
 - journaliser chaque appel et exposer des métriques Prometheus (/metrics) :
   latence, file d'attente, 429, jetons consommés.
 
@@ -29,6 +31,7 @@ UPSTREAM_TIMEOUT = float(os.environ.get("LLM_UPSTREAM_TIMEOUT_S", "120"))
 # Temps maximal qu'une requête passe dans la passerelle (file + nouvelles tentatives).
 # Au-delà : réponse 429 immédiate plutôt qu'une attente sans fin côté client.
 MAX_WAIT = float(os.environ.get("LLM_MAX_WAIT_S", "150"))
+EMPTY_RETRIES = int(os.environ.get("LLM_EMPTY_RETRIES", "1"))
 PORT = int(os.environ.get("PORT", "8080"))
 # Si défini, remplace le champ "model" envoyé par n8n : changer de fournisseur
 # (OVH Mistral, Groq...) ne demande alors aucune modification des workflows.
@@ -47,6 +50,7 @@ _metrics = {
     "prompt_tokens": 0,
     "completion_tokens": 0,
     "gave_up": 0,
+    "empty_retries": 0,
 }
 _ssl = ssl.create_default_context()
 
@@ -91,6 +95,18 @@ def _retry_after(hdrs):
         return max(1.0, float(hdrs.get("Retry-After")))
     except (TypeError, ValueError):
         return RETRY_WAIT
+
+
+def is_empty_completion(data):
+    """Vrai si une réponse chat/completions ne contient ni texte ni appel d'outil."""
+    try:
+        choices = json.loads(data).get("choices") or []
+    except (ValueError, AttributeError):
+        return False  # flux SSE ou corps illisible : on ne touche à rien
+    if not choices:
+        return False
+    msg = choices[0].get("message") or {}
+    return not (msg.get("content") or "").strip() and not msg.get("tool_calls") and not msg.get("function_call")
 
 
 def _log(**fields):
@@ -139,6 +155,7 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         t_in = time.monotonic()
         retries = 0
+        empty_retries = 0
         deadline = t_in + MAX_WAIT
         if not _turn.acquire(timeout=MAX_WAIT):
             _count("queue_seconds", time.monotonic() - t_in)
@@ -151,6 +168,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._give_up("délai dépassé avant l'appel au fournisseur", t_in, retries)
                 _wait_turn()
                 status, data, hdrs = _call_upstream(self.path, body, self.headers.get("Content-Type"))
+                if status == 200 and empty_retries < EMPTY_RETRIES and is_empty_completion(data):
+                    empty_retries += 1
+                    _count("empty_retries")
+                    _log(event="retry", path=self.path, status=200, reason="réponse vide", attempt=empty_retries)
+                    continue
                 if status != 429 or retries >= MAX_RETRIES:
                     break
                 wait = max(_retry_after(hdrs), MIN_INTERVAL)
@@ -197,6 +219,7 @@ def _render_metrics():
         ("llm_gateway_upstream_429_total", "upstream_429", "counter", "Réponses 429 du fournisseur."),
         ("llm_gateway_retries_total", "retries", "counter", "Nouvelles tentatives après un 429."),
         ("llm_gateway_gave_up_total", "gave_up", "counter", "Requêtes abandonnées (délai LLM_MAX_WAIT_S dépassé)."),
+        ("llm_gateway_empty_retries_total", "empty_retries", "counter", "Nouvelles tentatives après une réponse vide."),
         ("llm_gateway_queue_seconds_total", "queue_seconds", "counter", "Temps passé dans la file d'attente."),
         ("llm_gateway_upstream_seconds_total", "upstream_seconds", "counter", "Temps passé à attendre le fournisseur."),
         ("llm_gateway_upstream_calls_total", "upstream_calls", "counter", "Appels envoyés au fournisseur."),
@@ -209,5 +232,5 @@ def _render_metrics():
 
 if __name__ == "__main__":
     _log(event="start", upstream=UPSTREAM, anonymous=not AUTH, min_interval_s=MIN_INTERVAL,
-         max_retries=MAX_RETRIES, max_wait_s=MAX_WAIT, model=MODEL or "(celui de n8n)")
+         max_retries=MAX_RETRIES, empty_retries=EMPTY_RETRIES, max_wait_s=MAX_WAIT, model=MODEL or "(celui de n8n)")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

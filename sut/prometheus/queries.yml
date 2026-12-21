@@ -31,7 +31,7 @@ service_availability_24h:
 
 service_error_rate:
   description: "Part des réponses 5xx sur 5 min, en %"
-  query: 'sum(rate(demo_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(demo_http_requests_total[5m])), 1e-9) * 100'
+  query: 'sum(rate(demo_http_requests_total{job="{service}",status=~"5.."}[5m])) / clamp_min(sum(rate(demo_http_requests_total{job="{service}"}[5m])), 1e-9) * 100'
   unit: "%"
 
 active_alerts:

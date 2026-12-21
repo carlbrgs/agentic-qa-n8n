@@ -28,5 +28,5 @@ def test_same_queries_and_units():
 
 
 def test_service_placeholder_only_where_expected():
-    expected = {"service_up", "service_availability_24h"}
+    expected = {"service_up", "service_availability_24h", "service_error_rate"}
     assert {k for k, e in yaml_catalog().items() if "{service}" in e["query"]} == expected

@@ -17,7 +17,8 @@ let status = 'ok';
 let summary;
 if (values.length === 0) {
   status = req.unit === 'list' ? 'ok' : 'unknown';
-  summary = req.unit === 'list' ? 'Aucune alerte active.' : `Aucune donnée pour ${req.metric} (${req.service}).`;
+  summary = req.unit === 'list' ? 'Aucune alerte active.'
+    : `Données indisponibles : aucune série pour ${req.metric} sur ${req.service} (service inconnu ou non surveillé). Ne citer aucune valeur.`;
 } else if (req.unit === 'list') {
   status = 'degraded';
   summary = `${values.length} alerte(s) active(s) : ` + values.map((v) => `${v.labels.alertname}${v.labels.job ? ' sur ' + v.labels.job : ''}`).join(', ') + '.';

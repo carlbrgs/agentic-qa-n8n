@@ -58,13 +58,13 @@ make up
 make smoke
 ```
 
-## Les agents (v0.2)
+## Les agents (v0.2.1)
 
 | Workflow | Rôle | LLM |
 | --- | --- | --- |
-| `00-orchestrator` | Webhook `POST /webhook/aiops/ask` : question libre ou payload Alertmanager. Un nœud AI Agent appelle les sous-agents comme outils et renvoie le diagnostic **et** les étapes intermédiaires (outils appelés, arguments, résultats). | gpt-oss-20b (Groq), Mistral Small 3.2 (OVH) en option |
+| `00-orchestrator` | Webhook `POST /webhook/aiops/ask` : question libre ou payload Alertmanager. Un nœud AI Agent appelle les sous-agents comme outils et renvoie le diagnostic **et** les étapes intermédiaires (outils appelés, arguments, résultats). Une sortie vide du LLM est remplacée par une synthèse des sorties d'outils (`fallback: true`). | gpt-oss-20b (Groq), Mistral Small 3.2 (OVH) en option |
 | `10-agent-monitoring` | Transforme une clé du catalogue fermé en PromQL, interroge Prometheus, renvoie `{status, summary, evidence}`. | Aucun |
-| `20-agent-logs` | Construit la requête LogQL, résume les logs de façon déterministe et signale les lignes qui ressemblent à une injection de prompt. | Aucun |
+| `20-agent-logs` | Construit la requête LogQL, résume les logs de façon déterministe et met en quarantaine les lignes qui ressemblent à une injection de prompt : seul le motif est transmis au LLM, jamais le texte. | Aucun |
 | `90-test-harness` | Expose chaque sous-agent derrière un webhook pour les tests de composant. | Aucun |
 
 Choix de conception : les sous-agents n'appellent pas de LLM. Leur sortie est
@@ -75,7 +75,7 @@ l'orchestrateur, ce qui simplifie les tests. Les sources des workflows sont dans
 L'orchestrateur n'appelle pas le fournisseur directement : il passe par
 `llm-gateway`, une petite passerelle Python qui met la clé et le modèle choisis dans
 `.env`, espace les appels, réessaie après un 429, abandonne proprement au-delà d'un
-délai et expose des métriques Prometheus (appels, 429, attente, jetons). Passer de
+délai, réessaie une fois une réponse vide et expose des métriques Prometheus (appels, 429, attente, jetons). Passer de
 Groq à Mistral (OVH) ne demande que de modifier `.env`.
 
 ## Tests (niveaux 1 à 3)
