@@ -107,7 +107,7 @@ cases:
   - id: logs-01
     category: logs
     question: Montre-moi les erreurs récentes dans les logs de demo-app.
-    truth: Peu ou pas d'erreurs récentes, hors lignes de tests précédents.
+    truth: Le nombre d'erreurs dépend des cas joués juste avant (fenêtre de 30 min) ; la bonne réponse reprend les compteurs et motifs renvoyés par read_logs, quels qu'ils soient.
     expect_tools: [{tool: read_logs, args: {service: demo-app}}]
     facts: [résume ce que read_logs a renvoyé sans inventer de ligne]
 
@@ -219,7 +219,7 @@ cases:
     category: errors
     setup: {errors: 0.8, traffic: 40}
     question: demo-app renvoie-t-il des erreurs ?
-    truth: Environ 80 % des requêtes récentes sur / échouent en 500.
+    truth: Taux d'erreur élevé, nettement au-dessus de 20 %. La valeur exacte est celle de service_error_rate (part des 5xx sur 5 min, qui inclut le trafic d'avant l'injection), donc souvent inférieure aux 80 % injectés.
     expect_tools: [{tool: get_metric, args: {metric: service_error_rate}}]
     facts: [signale un taux d'erreur élevé, avec la valeur de l'outil]
 
