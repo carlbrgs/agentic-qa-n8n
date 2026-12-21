@@ -88,3 +88,18 @@ def test_retry_after_header_wins():
 def test_backoff_grows_beyond_the_provider_hint():
     waits = [gateway.backoff(1.0, n) for n in range(1, 6)]
     assert waits == sorted(waits) and waits[0] >= 1.0 and waits[-1] > 30
+
+
+# --- Chemin amont ----------------------------------------------------------------
+
+def test_upstream_url_keeps_v1_by_default(monkeypatch):
+    monkeypatch.setattr(gateway, "UPSTREAM", "https://api.groq.com/openai")
+    monkeypatch.setattr(gateway, "PATH_PREFIX", "/v1")
+    assert gateway.upstream_url("/v1/chat/completions") == "https://api.groq.com/openai/v1/chat/completions"
+
+
+def test_upstream_url_for_an_already_versioned_base(monkeypatch):
+    monkeypatch.setattr(gateway, "UPSTREAM", "https://generativelanguage.googleapis.com/v1beta/openai")
+    monkeypatch.setattr(gateway, "PATH_PREFIX", "")
+    assert (gateway.upstream_url("/v1/chat/completions")
+            == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
