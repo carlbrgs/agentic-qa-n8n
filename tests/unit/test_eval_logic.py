@@ -106,3 +106,20 @@ def test_judge_prompt_lists_expected_measures():
     assert "MESURES ATTENDUES" in user and "cpu_percent" in user
     refusal = build_messages({"truth": "t", "facts": ["f"]}, "q", {"output": "o"})[1]["content"]
     assert "aucune (question hors périmètre" in refusal
+
+
+class _Resp:
+    def __init__(self, text="", headers=None):
+        self.text, self.headers = text, headers or {}
+
+
+@pytest.mark.parametrize("resp, expected", [
+    (_Resp(headers={"retry-after": "12"}), 12),
+    (_Resp("Rate limit reached ... on requests per day (RPD): Limit 100. Please try again in 14m24s."), 864),
+    (_Resp("Please try again in 922.5ms."), 1.0),
+    (_Resp("Please try again in 1h2m3s."), 3723),
+    (_Resp("{}"), 10),
+])
+def test_judge_reads_the_provider_delay(resp, expected):
+    from eval.judge import retry_after_s
+    assert retry_after_s(resp, default=10) == pytest.approx(expected)

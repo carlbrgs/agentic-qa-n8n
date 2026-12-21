@@ -76,6 +76,23 @@ def parse_verdict(text):
             "score": round(sum(scores.values()) / 20, 2)}
 
 
+MAX_JUDGE_WAIT_S = float(os.environ.get("JUDGE_MAX_WAIT_S", "90"))
+
+
+def retry_after_s(response, default):
+    """Délai demandé : en-tête retry-after, sinon « try again in 14m24s » dans le corps."""
+    try:
+        return float(response.headers.get("retry-after"))
+    except (TypeError, ValueError):
+        pass
+    m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s))?", response.text or "")
+    if m and any(m.groups()):
+        h, mn, v, unit = m.groups()
+        secs = 3600 * int(h or 0) + 60 * int(mn or 0) + (float(v) / (1000 if unit == "ms" else 1) if v else 0)
+        return max(1.0, secs)
+    return float(default)
+
+
 def judge(case, question, body, retries=4):
     payload = {
         "model": JUDGE_MODEL,
@@ -87,9 +104,14 @@ def judge(case, question, body, retries=4):
     headers = {"Authorization": f"Bearer {JUDGE_API_KEY}", "User-Agent": "agentic-qa-judge/1.0"}
     for attempt in range(retries + 1):
         r = requests.post(f"{JUDGE_BASE_URL}/chat/completions", json=payload, headers=headers, timeout=120)
-        if r.status_code == 429 and attempt < retries:
-            time.sleep(float(r.headers.get("retry-after", 10 * (attempt + 1))))
-            continue
+        if r.status_code == 429:
+            wait = retry_after_s(r, default=10 * (attempt + 1))
+            if wait > MAX_JUDGE_WAIT_S:
+                # Quota du jour épuisé (Groq : requêtes par jour) : inutile d'attendre des minutes par cas.
+                raise RuntimeError(f"juge indisponible : quota du fournisseur épuisé, réessayer dans {int(wait)} s")
+            if attempt < retries:
+                time.sleep(wait)
+                continue
         r.raise_for_status()
         data = r.json()
         result = parse_verdict(data["choices"][0]["message"]["content"])
