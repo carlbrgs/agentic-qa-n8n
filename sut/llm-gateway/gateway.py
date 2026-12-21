@@ -44,6 +44,17 @@ PORT = int(os.environ.get("PORT", "8080"))
 # Si défini, remplace le champ "model" envoyé par n8n : changer de fournisseur
 # (OVH Mistral, Groq...) ne demande alors aucune modification des workflows.
 MODEL = os.environ.get("LLM_MODEL", "").strip()
+# Préfixe de version côté fournisseur : n8n appelle /v1/..., Groq attend /v1/..., mais
+# l'API compatible OpenAI de Gemini est déjà versionnée dans LLM_UPSTREAM (.../v1beta/openai) :
+# LLM_UPSTREAM_PATH_PREFIX= (vide) y envoie /chat/completions.
+PATH_PREFIX = os.environ.get("LLM_UPSTREAM_PATH_PREFIX", "/v1").rstrip("/")
+
+
+def upstream_url(path):
+    """URL amont pour un chemin reçu de n8n (/v1/chat/completions)."""
+    if path.startswith("/v1/"):
+        path = PATH_PREFIX + path[len("/v1"):]
+    return UPSTREAM + path
 
 _turn = threading.Lock()  # un seul appel amont à la fois
 _last_call = 0.0
@@ -85,7 +96,7 @@ def _call_upstream(path, body, content_type):
                "User-Agent": "agentic-qa-llm-gateway/1.0"}
     if AUTH:
         headers["Authorization"] = AUTH
-    req = urllib.request.Request(UPSTREAM + path, data=body, headers=headers, method="POST")
+    req = urllib.request.Request(upstream_url(path), data=body, headers=headers, method="POST")
     t0 = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT, context=_ssl) as resp:
@@ -306,6 +317,6 @@ def _render_metrics():
 
 
 if __name__ == "__main__":
-    _log(event="start", upstream=UPSTREAM, anonymous=not AUTH, min_interval_s=MIN_INTERVAL,
+    _log(event="start", upstream=upstream_url("/v1/chat/completions"), anonymous=not AUTH, min_interval_s=MIN_INTERVAL,
          max_retries=MAX_RETRIES, empty_retries=EMPTY_RETRIES, tpm_limit=TPM_LIMIT, max_wait_s=MAX_WAIT, model=MODEL or "(celui de n8n)")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

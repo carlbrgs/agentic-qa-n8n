@@ -110,6 +110,7 @@ services:
     command: ["python", "-u", "/app/gateway.py"]
     environment:
       LLM_UPSTREAM: ${LLM_UPSTREAM:-https://api.groq.com/openai}
+      LLM_UPSTREAM_PATH_PREFIX: ${LLM_UPSTREAM_PATH_PREFIX-/v1}
       LLM_UPSTREAM_AUTH: ${LLM_UPSTREAM_AUTH:-}
       LLM_MIN_INTERVAL_S: ${LLM_MIN_INTERVAL_S:-2}
       LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-5}
