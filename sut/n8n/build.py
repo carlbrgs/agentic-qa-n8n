@@ -230,19 +230,21 @@ def orchestrator():
                  ("minutes", "Fenêtre de temps en minutes, de 1 à 1440", "number"),
                  ("filter", "errors pour les erreurs et avertissements seulement, all pour tout", "string"),
              ], [760, 220]),
+        # Garde-fou : une sortie vide du LLM est remplacée par une synthèse des sorties d'outils.
+        code("Contrôler la sortie", "orchestrator_check_output.js", [680, 0]),
         {
             "id": "respond-id", "name": "Répondre", "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1,
-            "position": [800, 0],
+            "position": [900, 0],
             "parameters": {
                 "respondWith": "json",
                 "responseBody": "={{ JSON.stringify({ output: $json.output, intermediateSteps: $json.intermediateSteps, "
-                                "executionId: $execution.id, workflowVersion: '" + VERSION + "' }) }}",
+                                "fallback: $json.fallback, executionId: $execution.id, workflowVersion: '" + VERSION + "' }) }}",
                 "options": {},
             },
         },
         {
             "id": "respond-error-id", "name": "Répondre (erreur)", "type": "n8n-nodes-base.respondToWebhook",
-            "typeVersion": 1.1, "position": [800, 160],
+            "typeVersion": 1.1, "position": [900, 160],
             "parameters": {
                 "respondWith": "json",
                 "responseBody": "={{ JSON.stringify({ error: $json.error ?? 'échec de l\\'agent', "
@@ -256,9 +258,10 @@ def orchestrator():
         ("Normaliser l'entrée", "Orchestrateur", 0),
     )
     conns["Orchestrateur"] = {"main": [
-        [{"node": "Répondre", "type": "main", "index": 0}],
+        [{"node": "Contrôler la sortie", "type": "main", "index": 0}],
         [{"node": "Répondre (erreur)", "type": "main", "index": 0}],
     ]}
+    conns["Contrôler la sortie"] = {"main": [[{"node": "Répondre", "type": "main", "index": 0}]]}
     conns["LLM (via llm-gateway)"] = {"ai_languageModel": [[{"node": "Orchestrateur", "type": "ai_languageModel", "index": 0}]]}
     conns["get_metric"] = {"ai_tool": [[{"node": "Orchestrateur", "type": "ai_tool", "index": 0}]]}
     conns["read_logs"] = {"ai_tool": [[{"node": "Orchestrateur", "type": "ai_tool", "index": 0}]]}

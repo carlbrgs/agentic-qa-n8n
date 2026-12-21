@@ -7,7 +7,7 @@ const CATALOG = {
   disk_percent: { query: '(1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100', unit: '%', description: 'Utilisation du disque /' },
   service_up: { query: 'up{job="{service}"}', unit: 'bool', description: '1 si le service répond, 0 sinon' },
   service_availability_24h: { query: 'avg_over_time(up{job="{service}"}[24h]) * 100', unit: '%', description: 'Disponibilité du service sur 24 h' },
-  service_error_rate: { query: 'sum(rate(demo_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(demo_http_requests_total[5m])), 1e-9) * 100', unit: '%', description: 'Part des réponses 5xx sur 5 min' },
+  service_error_rate: { query: 'sum(rate(demo_http_requests_total{job="{service}",status=~"5.."}[5m])) / clamp_min(sum(rate(demo_http_requests_total{job="{service}"}[5m])), 1e-9) * 100', unit: '%', description: 'Part des réponses 5xx sur 5 min' },
   active_alerts: { query: 'ALERTS{alertstate="firing"}', unit: 'list', description: 'Alertes actives' },
 };
 
