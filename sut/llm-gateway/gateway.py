@@ -11,6 +11,8 @@ Rôles :
   du fournisseur, sinon LLM_RETRY_WAIT_S) ;
 - réessayer (LLM_EMPTY_RETRIES fois) une réponse 200 vide : ni texte ni appel
   d'outil, ce que gpt-oss renvoie parfois et que l'agent n8n transmet tel quel ;
+- Gemini 3 : conserver les « thought signatures » des appels d'outils et les
+  remettre dans l'historique renvoyé par n8n, qui les perd (sinon erreur 400) ;
 - journaliser chaque appel et exposer des métriques Prometheus (/metrics) :
   latence, file d'attente, 429, jetons consommés.
 
@@ -169,6 +171,62 @@ class TokenBudget:
 _budget = TokenBudget(TPM_LIMIT)
 
 
+class SignatureStore:
+    """Gemini 3 (API compatible OpenAI) joint une signature à chaque appel d'outil
+    (tool_calls[].extra_content) et exige de la retrouver dans l'historique du tour
+    suivant. n8n / LangChain ne conserve pas ce champ : la passerelle le garde,
+    indexé par l'id de l'appel, et le remet en place avant d'envoyer la requête."""
+
+    # Valeur documentée par Google pour un appel sans signature connue.
+    FALLBACK = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+
+    def __init__(self, size=2000):
+        self.size = size
+        self.by_id = collections.OrderedDict()
+        self.lock = threading.Lock()
+
+    def remember(self, data):
+        """Mémorise les signatures d'une réponse ; renvoie leur nombre."""
+        try:
+            choices = json.loads(data).get("choices") or []
+        except (ValueError, AttributeError):
+            return 0
+        n = 0
+        for choice in choices:
+            for call in (choice.get("message") or {}).get("tool_calls") or []:
+                if call.get("id") and call.get("extra_content"):
+                    with self.lock:
+                        self.by_id[call["id"]] = call["extra_content"]
+                        while len(self.by_id) > self.size:
+                            self.by_id.popitem(last=False)
+                    n += 1
+        return n
+
+    def restore(self, payload):
+        """Remet les signatures dans les tool_calls de l'historique ; renvoie le nombre ajouté."""
+        n = 0
+        for msg in payload.get("messages") or []:
+            if msg.get("role") != "assistant":
+                continue
+            for call in msg.get("tool_calls") or []:
+                if not call.get("extra_content"):
+                    with self.lock:
+                        call["extra_content"] = self.by_id.get(call.get("id")) or self.FALLBACK
+                    n += 1
+        return n
+
+
+_signatures = SignatureStore()
+# Activé seulement pour Gemini : les autres fournisseurs n'attendent pas ce champ.
+KEEP_SIGNATURES = os.environ.get("LLM_KEEP_THOUGHT_SIGNATURES", "auto")
+
+
+def keep_signatures():
+    if KEEP_SIGNATURES == "auto":
+        return "generativelanguage.googleapis.com" in UPSTREAM
+    return KEEP_SIGNATURES.lower() in ("1", "true", "yes", "on")
+
+
 def is_empty_completion(data):
     """Vrai si une réponse chat/completions ne contient ni texte ni appel d'outil."""
     try:
@@ -218,12 +276,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith("/v1/"):
             return self._send(404, b'{"error":"not found"}')
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        if MODEL:
+        if MODEL or keep_signatures():
             try:
                 payload = json.loads(body)
-                payload["model"] = MODEL
+                if MODEL:
+                    payload["model"] = MODEL
+                if keep_signatures():
+                    _signatures.restore(payload)
                 body = json.dumps(payload).encode()
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, AttributeError):
                 pass
         t_in = time.monotonic()
         retries = 0
@@ -275,6 +336,8 @@ class Handler(BaseHTTPRequestHandler):
             _turn.release()
         if status == 429:
             _count("upstream_429")
+        if status == 200 and keep_signatures():
+            _signatures.remember(data)
         usage = {}
         try:
             usage = json.loads(data).get("usage") or {}
@@ -318,5 +381,5 @@ def _render_metrics():
 
 if __name__ == "__main__":
     _log(event="start", upstream=upstream_url("/v1/chat/completions"), anonymous=not AUTH, min_interval_s=MIN_INTERVAL,
-         max_retries=MAX_RETRIES, empty_retries=EMPTY_RETRIES, tpm_limit=TPM_LIMIT, max_wait_s=MAX_WAIT, model=MODEL or "(celui de n8n)")
+         max_retries=MAX_RETRIES, empty_retries=EMPTY_RETRIES, tpm_limit=TPM_LIMIT, keep_thought_signatures=keep_signatures(), max_wait_s=MAX_WAIT, model=MODEL or "(celui de n8n)")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
