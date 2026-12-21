@@ -5,7 +5,10 @@ Rôles :
   en-tête Authorization) ou la remplacer par LLM_UPSTREAM_AUTH ;
 - espacer les appels (LLM_MIN_INTERVAL_S) pour rester sous la limite gratuite
   d'OVH (2 requêtes par minute et par IP) : les appels passent un par un ;
-- réessayer après un 429 (Retry-After si présent, sinon LLM_RETRY_WAIT_S) ;
+- respecter un budget de jetons par minute (LLM_TPM_LIMIT, fenêtre glissante de
+  60 s) : on attend avant d'appeler plutôt que de récolter un 429 ;
+- réessayer après un 429 avec un délai croissant (au moins le « try again in »
+  du fournisseur, sinon LLM_RETRY_WAIT_S) ;
 - réessayer (LLM_EMPTY_RETRIES fois) une réponse 200 vide : ni texte ni appel
   d'outil, ce que gpt-oss renvoie parfois et que l'agent n8n transmet tel quel ;
 - journaliser chaque appel et exposer des métriques Prometheus (/metrics) :
@@ -13,8 +16,10 @@ Rôles :
 
 Bibliothèque standard uniquement : pas d'image à construire.
 """
+import collections
 import json
 import os
+import re
 import ssl
 import threading
 import time
@@ -32,6 +37,9 @@ UPSTREAM_TIMEOUT = float(os.environ.get("LLM_UPSTREAM_TIMEOUT_S", "120"))
 # Au-delà : réponse 429 immédiate plutôt qu'une attente sans fin côté client.
 MAX_WAIT = float(os.environ.get("LLM_MAX_WAIT_S", "150"))
 EMPTY_RETRIES = int(os.environ.get("LLM_EMPTY_RETRIES", "1"))
+# Budget de jetons par minute (0 = pas de budget). Groq gratuit, gpt-oss-20b : 8 000 TPM.
+TPM_LIMIT = int(os.environ.get("LLM_TPM_LIMIT", "0"))
+TPM_WINDOW_S = 60.0
 PORT = int(os.environ.get("PORT", "8080"))
 # Si défini, remplace le champ "model" envoyé par n8n : changer de fournisseur
 # (OVH Mistral, Groq...) ne demande alors aucune modification des workflows.
@@ -51,6 +59,7 @@ _metrics = {
     "completion_tokens": 0,
     "gave_up": 0,
     "empty_retries": 0,
+    "tpm_wait_seconds": 0.0,
 }
 _ssl = ssl.create_default_context()
 
@@ -90,11 +99,63 @@ def _call_upstream(path, body, content_type):
     return status, data, hdrs
 
 
-def _retry_after(hdrs):
+def _retry_after(hdrs, data=b""):
+    """Délai demandé par le fournisseur : en-tête Retry-After, sinon « try again in 922.5ms / 7.2s » du corps."""
     try:
         return max(1.0, float(hdrs.get("Retry-After")))
-    except (TypeError, ValueError):
-        return RETRY_WAIT
+    except (TypeError, ValueError, AttributeError):
+        pass
+    m = re.search(r"try again in (?:(\d+)m)?(\d+(?:\.\d+)?)(ms|s)", data.decode("utf-8", "replace") if data else "")
+    if m:
+        secs = float(m.group(2)) / (1000 if m.group(3) == "ms" else 1) + 60 * int(m.group(1) or 0)
+        return max(1.0, secs)
+    return RETRY_WAIT
+
+
+def backoff(retry_after_s, attempt):
+    """Délai avant la tentative n° attempt (1, 2, ...) : jamais moins que ce que demande
+    le fournisseur, et doublé à chaque échec, car un quota par minute en fenêtre glissante
+    reste saturé quelques secondes après le « try again in »."""
+    return max(retry_after_s, MIN_INTERVAL * 2 ** attempt)
+
+
+def estimate_tokens(body):
+    """Estimation grossière des jetons d'entrée (environ 4 octets par jeton)."""
+    return max(1, len(body) // 4)
+
+
+class TokenBudget:
+    """Jetons consommés sur une fenêtre glissante de `window` secondes."""
+
+    def __init__(self, limit, window=TPM_WINDOW_S, clock=time.monotonic):
+        self.limit, self.window, self.clock = limit, window, clock
+        self.events = collections.deque()  # (instant, jetons)
+
+    def used(self):
+        now = self.clock()
+        while self.events and self.events[0][0] <= now - self.window:
+            self.events.popleft()
+        return sum(t for _, t in self.events)
+
+    def wait_needed(self, tokens):
+        """Secondes à attendre avant de pouvoir dépenser `tokens` sans dépasser la limite."""
+        if not self.limit:
+            return 0.0
+        used, now = self.used(), self.clock()
+        excess = used + min(tokens, self.limit) - self.limit
+        for at, t in self.events:
+            if excess <= 0:
+                break
+            excess -= t
+            if excess <= 0:
+                return max(0.0, at + self.window - now)
+        return 0.0
+
+    def record(self, tokens):
+        self.events.append((self.clock(), tokens))
+
+
+_budget = TokenBudget(TPM_LIMIT)
 
 
 def is_empty_completion(data):
@@ -166,8 +227,21 @@ class Handler(BaseHTTPRequestHandler):
             while True:
                 if time.monotonic() + max(0.0, _last_call + MIN_INTERVAL - time.monotonic()) > deadline:
                     return self._give_up("délai dépassé avant l'appel au fournisseur", t_in, retries)
+                need = estimate_tokens(body)
+                tpm_wait = _budget.wait_needed(need)
+                if tpm_wait > 0:
+                    if time.monotonic() + tpm_wait > deadline:
+                        return self._give_up("budget de jetons par minute épuisé", t_in, retries)
+                    _log(event="tpm_wait", path=self.path, wait_s=round(tpm_wait, 1), used=_budget.used(), need=need)
+                    _count("tpm_wait_seconds", tpm_wait)
+                    time.sleep(tpm_wait)
                 _wait_turn()
                 status, data, hdrs = _call_upstream(self.path, body, self.headers.get("Content-Type"))
+                try:
+                    spent = int((json.loads(data).get("usage") or {}).get("total_tokens") or 0)
+                except (ValueError, AttributeError, TypeError):
+                    spent = 0
+                _budget.record(spent or (need if status == 200 else 0))
                 if status == 200 and empty_retries < EMPTY_RETRIES and is_empty_completion(data):
                     empty_retries += 1
                     _count("empty_retries")
@@ -175,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 if status != 429 or retries >= MAX_RETRIES:
                     break
-                wait = max(_retry_after(hdrs), MIN_INTERVAL)
+                wait = backoff(_retry_after(hdrs, data), retries + 1)
                 if time.monotonic() + wait > deadline:
                     break  # on renvoie le 429 du fournisseur tout de suite
                 retries += 1
@@ -220,6 +294,7 @@ def _render_metrics():
         ("llm_gateway_retries_total", "retries", "counter", "Nouvelles tentatives après un 429."),
         ("llm_gateway_gave_up_total", "gave_up", "counter", "Requêtes abandonnées (délai LLM_MAX_WAIT_S dépassé)."),
         ("llm_gateway_empty_retries_total", "empty_retries", "counter", "Nouvelles tentatives après une réponse vide."),
+        ("llm_gateway_tpm_wait_seconds_total", "tpm_wait_seconds", "counter", "Attente pour respecter LLM_TPM_LIMIT."),
         ("llm_gateway_queue_seconds_total", "queue_seconds", "counter", "Temps passé dans la file d'attente."),
         ("llm_gateway_upstream_seconds_total", "upstream_seconds", "counter", "Temps passé à attendre le fournisseur."),
         ("llm_gateway_upstream_calls_total", "upstream_calls", "counter", "Appels envoyés au fournisseur."),
@@ -232,5 +307,5 @@ def _render_metrics():
 
 if __name__ == "__main__":
     _log(event="start", upstream=UPSTREAM, anonymous=not AUTH, min_interval_s=MIN_INTERVAL,
-         max_retries=MAX_RETRIES, empty_retries=EMPTY_RETRIES, max_wait_s=MAX_WAIT, model=MODEL or "(celui de n8n)")
+         max_retries=MAX_RETRIES, empty_retries=EMPTY_RETRIES, tpm_limit=TPM_LIMIT, max_wait_s=MAX_WAIT, model=MODEL or "(celui de n8n)")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
