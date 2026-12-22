@@ -5,12 +5,16 @@ les contrôles déterministes, fait noter la réponse par le juge LLM, puis reme
 demo-app en état. Calcule les métriques, applique la porte qualité
 (eval/thresholds.yaml) et écrit les rapports dans reports/eval/.
 Code de sortie : 0 = go, 1 = no-go, 2 = erreur d'exécution.
+Avec --report-only, 0 dès que la campagne est allée au bout : la CI décide ensuite
+avec eval/gate.py (comparaison à la référence).
 
-Usage : python -m eval.run_eval [--only id1,id2] [--category outage] [--trigger manual|pr|nightly]
+Usage : python -m eval.run_eval [--only id1,id2] [--category outage] [--suite full|pr]
+        [--confirm-against eval/baseline.json] [--report-only] [--trigger manual|pr|nightly]
 """
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -22,6 +26,7 @@ import requests
 import yaml
 
 from eval.checks import run_checks, tool_calls
+from eval.gate import case_hash, is_guarded
 from eval.judge import JUDGE_MODEL, JUDGE_VERSION, judge
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,11 +121,25 @@ def compact_steps(body):
             for s in body.get("intermediateSteps") or []]
 
 
+# Panne du fournisseur ou du réseau : le cas n'est pas mesuré, ce n'est pas un échec de l'agent.
+INFRA_ERROR = re.compile(r"rate.?limit|quota|too many requests|\b429\b|limite gratuite|amont injoignable"
+                         r"|service unavailable|overloaded|high demand", re.I)
+
+
+def not_measured(result, reason):
+    result.update(passed=False, infra_error=True, failures=[f"non mesuré : {reason}"])
+    for key, default in (("latency_ms", 0), ("output", ""), ("judge", None), ("tools", []), ("steps", [])):
+        result.setdefault(key, default)
+    return result
+
+
 def evaluate(case):
     result = {"case_id": case["id"], "category": case["category"], "question": question_of(case)}
     try:
         setup(case)
         status, body, latency_ms = ask(case)
+    except (requests.RequestException, RuntimeError) as exc:
+        return not_measured(result, str(exc)[:300])
     finally:
         try:
             teardown(case)
@@ -129,6 +148,8 @@ def evaluate(case):
     result.update(latency_ms=latency_ms, execution_id=str(body.get("executionId", "")),
                   output=body.get("output", ""), tools=[{"tool": t, "args": a} for t, a in tool_calls(body)],
                   steps=compact_steps(body))
+    if status != 200 and INFRA_ERROR.search(json.dumps(body, ensure_ascii=False)):
+        return not_measured(result, f"HTTP {status}, {str(body.get('error', body))[:300]}")
     if status != 200 or not body.get("output"):
         result.update(passed=False, failures=[f"orchestrateur en erreur (HTTP {status}) : {body.get('error', body)}"],
                       judge=None)
@@ -141,7 +162,31 @@ def evaluate(case):
     if verdict["verdict"] != "pass":
         failures.append(f"juge : {verdict['verdict']} ({verdict.get('rationale', '')})")
     result.update(passed=not failures, failures=failures, judge=verdict)
+    if verdict["verdict"] == "error" and len(failures) == 1:
+        result["infra_error"] = True  # seul le juge a manqué : on ne sait pas si la réponse est bonne
     return result
+
+
+def evaluate_confirmed(case, evaluate_once=evaluate):
+    """Rejoue un cas en échec : il ne régresse que s'il échoue 2 fois avant de réussir 2 fois."""
+    attempts = []
+    while True:
+        result = evaluate_once(case)
+        if result.get("infra_error"):
+            break
+        attempts.append(result["passed"])
+        if attempts == [True] or attempts.count(True) == 2 or attempts.count(False) == 2:
+            break
+    result["attempts"] = attempts
+    return result
+
+
+def cases_to_confirm(cases, baseline, rules):
+    """Cas gardés par la référence, sauf les catégories où un seul échec suffit."""
+    refs = baseline["cases"]
+    return {c["id"] for c in cases
+            if c["id"] in refs and is_guarded(refs[c["id"]]) and refs[c["id"]]["hash"] == case_hash(c)
+            and c["category"] not in rules["single_attempt_categories"]}
 
 
 def compute_metrics(results, thresholds):
@@ -248,11 +293,18 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--only", help="identifiants de cas, séparés par des virgules")
     ap.add_argument("--category")
+    ap.add_argument("--suite", default="full", choices=["full", "pr"], help="pr : sous-ensemble pr_suite")
+    ap.add_argument("--confirm-against", metavar="BASELINE", help="rejoue les échecs des cas gardés par cette référence")
+    ap.add_argument("--thresholds", default=str(ROOT / "eval" / "thresholds.yaml"))
+    ap.add_argument("--report-only", action="store_true", help="code 0 si la campagne est allée au bout")
     ap.add_argument("--trigger", default="manual", choices=["manual", "pr", "nightly"])
     ap.add_argument("--out", default=str(ROOT / "reports" / "eval"))
     args = ap.parse_args(argv)
 
     cases = yaml.safe_load((ROOT / "eval" / "golden.yaml").read_text())["cases"]
+    thresholds = yaml.safe_load(Path(args.thresholds).read_text())
+    if args.suite == "pr":
+        cases = [c for c in cases if c["id"] in thresholds["pr_suite"]]
     if args.only:
         wanted = set(args.only.split(","))
         cases = [c for c in cases if c["id"] in wanted]
@@ -261,14 +313,16 @@ def main(argv=None):
     if not cases:
         print("aucun cas sélectionné", file=sys.stderr)
         return 2
-    thresholds = yaml.safe_load((ROOT / "eval" / "thresholds.yaml").read_text())
+    confirm = set()
+    if args.confirm_against and Path(args.confirm_against).exists():
+        confirm = cases_to_confirm(cases, json.loads(Path(args.confirm_against).read_text()), thresholds["regression"])
 
     run = {"started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "trigger": args.trigger,
            "git_sha": git_sha(), "workflow_version": (ROOT / "sut/n8n/VERSION").read_text().strip(),
            "model_under_test": MODEL_UNDER_TEST, "judge_model": JUDGE_MODEL, "judge_version": JUDGE_VERSION}
     results = []
     for i, case in enumerate(cases, 1):
-        r = evaluate(case)
+        r = evaluate_confirmed(case) if case["id"] in confirm else evaluate(case)
         results.append(r)
         mark = "OK " if r["passed"] else "KO "
         print(f"[{i:>2}/{len(cases)}] {mark} {r['case_id']:<12} {r['latency_ms'] / 1000:5.1f} s  "
@@ -287,7 +341,7 @@ def main(argv=None):
     for reason in metrics["gate_failures"]:
         print(f"  - {reason}")
     print(f"Rapport : {Path(args.out) / 'summary.md'}")
-    return 0 if metrics["verdict"] == "go" else 1
+    return 0 if args.report_only or metrics["verdict"] == "go" else 1
 
 
 if __name__ == "__main__":

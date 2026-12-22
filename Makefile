@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test eval rejudge calibrate-export calibrate-label calibrate-score
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test eval gate baseline rejudge calibrate-export calibrate-label calibrate-score
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -51,6 +51,12 @@ test: ## Tous les tests (niveaux 1 à 3)
 
 eval: ## Évaluation sur le jeu de référence + juge LLM, porte qualité (environ 10 min)
 	./scripts/run-eval.sh
+
+gate: ## Compare la dernière campagne à la référence (eval/baseline.json)
+	python3 -m eval.gate compare
+
+baseline: ## Refait la référence ; CAMPAIGNS="a.json b.json" pour agréger plusieurs campagnes
+	python3 -m eval.gate build $(or $(CAMPAIGNS),reports/eval/results.json)
 
 rejudge: ## Re-note la dernière campagne avec le juge actuel, sans réinterroger l'agent
 	EVAL_MODULE=eval.rejudge ./scripts/run-eval.sh

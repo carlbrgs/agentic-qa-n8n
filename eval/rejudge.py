@@ -80,7 +80,8 @@ def main():
         failures = run_checks(case, body)
         if verdict["verdict"] != "pass":
             failures.append(f"juge : {verdict['verdict']} ({verdict.get('rationale', '')})")
-        r.update(judge=verdict, failures=failures, passed=not failures)
+        r.update(judge=verdict, failures=failures, passed=not failures,
+                 infra_error=verdict["verdict"] == "error" and len(failures) == 1)
         mark = "  " if before == verdict["verdict"] else "->"
         changed += before != verdict["verdict"]
         print(f"{mark} {r['case_id']:<12} {before or '-':>5} {mark} {verdict['verdict']:<5} {verdict.get('rationale', '')[:110]}",
