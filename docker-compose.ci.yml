@@ -1,0 +1,23 @@
+# Complément pour la CI : un n8n neuf et jetable, et un faux LLM sans quota.
+# Sur le VPS, n8n tourne dans sa propre stack et ce fichier n'est pas utilisé.
+# Usage : scripts/ci-stack.sh
+
+services:
+  n8n:
+    image: n8nio/n8n:3.5.8   # même version que sur le VPS
+    container_name: n8n
+    environment:
+      N8N_LISTEN_ADDRESS: 0.0.0.0   # certains hôtes de CI n'ont pas d'IPv6
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+    networks: [aiops]
+
+  mock-llm:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/app/mock_llm.py"]
+    environment:
+      MODE: ${MOCK_LLM_MODE:-agent}
+    volumes:
+      - ./tests/mocks/mock_llm.py:/app/mock_llm.py:ro
+    networks: [aiops]

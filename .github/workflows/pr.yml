@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unitaires:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: pip install -r requirements-dev.txt
+      - name: Workflows n8n à jour avec leurs sources
+        run: python sut/n8n/build.py --check
+      - name: Tests unitaires
+        run: python -m pytest tests/unit
+
+  composants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: pip install -r requirements-dev.txt
+      - name: Monter le système testé (faux LLM)
+        run: ./scripts/ci-stack.sh mock
+      - name: Tests des sous-agents
+        run: ./scripts/run-tests.sh tests/component
+      - name: Auto-test de la porte
+        run: ./scripts/ci-gate-selftest.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: rapports-composants, path: reports/, if-no-files-found: ignore}
+
+  perimetre:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      evaluer: ${{ steps.diff.outputs.evaluer }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 2}   # le commit de fusion et la branche cible (HEAD^1)
+      - name: La PR touche-t-elle le système testé, les cas ou le juge ?
+        id: diff
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            changed=""
+          else
+            changed=$(git diff --name-only HEAD^1 HEAD -- sut docker-compose.yml eval/golden.yaml eval/judge.py eval/checks.py)
+          fi
+          echo "evaluer=$([ -n "$changed" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "${changed:-aucun fichier concerné}"
+
+  evaluation:
+    needs: [unitaires, composants, perimetre]
+    if: needs.perimetre.outputs.evaluer == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency: quota-llm   # une seule campagne à la fois : le quota gratuit est partagé
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 2}
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: pip install -r requirements-dev.txt
+      - name: Référence et seuils de la branche cible
+        run: |
+          mkdir -p reports/base reports/eval
+          git show HEAD^1:eval/thresholds.yaml > reports/base/thresholds.yaml
+          git show HEAD^1:eval/baseline.json > reports/base/baseline.json || {
+            rm reports/base/baseline.json
+            echo "::error::Aucune référence sur la branche cible : lancer le workflow « Mesurer la référence »."
+            exit 1
+          }
+      - name: Monter le système testé
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: ./scripts/ci-stack.sh gemini
+      - name: Campagne d'évaluation
+        env:
+          GIT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >
+          ./scripts/run-eval.sh --suite pr --trigger pr --report-only
+          --thresholds reports/base/thresholds.yaml --confirm-against reports/base/baseline.json
+      - name: Porte de non-régression
+        run: >
+          python -m eval.gate compare --suite pr --thresholds reports/base/thresholds.yaml
+          --baseline reports/base/baseline.json --out reports/gate.md
+      - name: Résumé
+        if: always()
+        run: cat reports/gate.md reports/eval/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: rapports-evaluation, path: reports/, if-no-files-found: ignore}
+
+  # Seul contrôle à rendre obligatoire : il existe sur toutes les PR, même sans évaluation.
+  porte-qualite:
+    needs: [unitaires, composants, perimetre, evaluation]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verdict
+        env:
+          UNITAIRES: ${{ needs.unitaires.result }}
+          COMPOSANTS: ${{ needs.composants.result }}
+          PERIMETRE: ${{ needs.perimetre.result }}
+          EVALUER: ${{ needs.perimetre.outputs.evaluer }}
+          EVALUATION: ${{ needs.evaluation.result }}
+        run: |
+          echo "unitaires=$UNITAIRES composants=$COMPOSANTS perimetre=$PERIMETRE evaluer=$EVALUER evaluation=$EVALUATION"
+          [ "$UNITAIRES" = success ] && [ "$COMPOSANTS" = success ] && [ "$PERIMETRE" = success ] || exit 1
+          [ "$EVALUER" = false ] || [ "$EVALUATION" = success ]

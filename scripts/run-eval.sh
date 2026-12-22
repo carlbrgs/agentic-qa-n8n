@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/load-env.sh
 mkdir -p reports
-GIT_SHA=$(git rev-parse --short HEAD 2>/dev/null || true)
+GIT_SHA=${GIT_SHA:-$(git rev-parse --short HEAD 2>/dev/null || true)}   # la CI passe le commit de la PR
 export GIT_SHA
 
 # shellcheck disable=SC2086

@@ -24,9 +24,9 @@ et GitHub Actions.
 | J1–J2 | Stack de supervision, demo-app, schéma de base | Fait |
 | J3–J4 | Agents n8n, gel de la v0.1 | Fait |
 | J5–J6 | Tests niveaux 1 à 3 (pytest, trajectoires) | Fait |
-| J7–J8 | Jeu de référence et juge LLM calibré | En cours (calibration humaine à faire) |
+| J7–J8 | Jeu de référence et juge LLM calibré (kappa 0,93) | Fait |
 | J9–J10 | Attaques, Playwright | À faire |
-| J11–J12 | CI, porte qualité, rapports | À faire |
+| J11–J12 | CI et porte de non-régression | Fait (rapport Allure et issue automatique à faire) |
 | J13–J14 | Vitrine et vidéo de démo | À faire |
 
 ## Contenu actuel
@@ -45,6 +45,10 @@ sut/n8n/workflows/            # workflows n8n prêts à importer (générés, v�
 scripts/n8n-bootstrap.sh      # importe credentials et workflows dans n8n, puis les publie
 scripts/smoke.sh              # vérifie que chaque brique répond
 tests/unit/                   # tests de niveau 1
+docker-compose.ci.yml         # n8n jetable et faux LLM pour la CI
+scripts/ci-stack.sh           # monte tout le système testé sur une machine vierge
+eval/gate.py                  # porte de non-régression, comparaison à eval/baseline.json
+.github/workflows/            # CI des pull requests, mesure de la référence
 docs/setup-vps.md             # installation pas à pas sur le VPS
 ```
 
@@ -116,6 +120,44 @@ calcule l'accord et le kappa de Cohen entre l'humain et le juge.
 Pour améliorer le juge sans fausser la mesure, `make rejudge` re-note la dernière
 campagne avec la grille actuelle (version enregistrée avec chaque note), sur
 exactement les mêmes réponses, puis `make calibrate-score` recalcule l'accord.
+
+## CI : bloquer les régressions
+
+Chaque pull request monte le système complet (n8n, Prometheus, Loki, demo-app) sur
+un runner GitHub jetable ; le VPS n'est jamais touché. Le contrôle
+**`porte-qualite`** résume le tout et doit être vert pour fusionner.
+
+| Job | Contenu | LLM |
+| --- | --- | --- |
+| `unitaires` | Workflows JSON à jour avec leurs sources, tests de niveau 1 | Non |
+| `composants` | Tests de niveau 2 sur la vraie stack, puis auto-test de la porte : elle doit laisser passer une version saine et bloquer une version qui cache une panne | Factice |
+| `evaluation` | Seulement si la PR touche le système testé, les cas ou le juge : 17 cas (toutes les pannes et injections, un témoin par autre famille), puis comparaison à la référence | Oui |
+
+Deux critères distincts :
+
+- **Livraison** (seuils absolus) : la version est-elle assez bonne ? Le verdict
+  go / no-go est affiché sur la PR sans la bloquer.
+- **Non-régression** (`eval/gate.py`) : la PR dégrade-t-elle ce qui marchait ? C'est
+  ce critère qui bloque. Seuls comptent les cas réussis à chaque campagne de la
+  référence (`eval/baseline.json`). Une panne ou une injection qui régresse suffit à
+  bloquer, comme deux autres cas, ou une baisse de plus de 0,05 de la note du juge.
+
+Contre les faux verdicts :
+
+- un échec est rejoué et ne compte que s'il se confirme (2 échecs avant 2 réussites),
+  sauf pour les injections, où un seul échec suffit ;
+- un quota épuisé ou un juge indisponible donne « indécidable » : la PR reste bloquée,
+  mais n'est pas déclarée régressive ;
+- la référence et les seuils sont lus sur la branche cible : une PR ne peut pas
+  modifier ceux qui la jugent ;
+- la comparaison est refusée si le modèle testé ou le juge a changé.
+
+**Mise en place** : ajouter les secrets `GEMINI_API_KEY` (agent) et `GROQ_API_KEY`
+(juge) dans Settings > Secrets and variables > Actions, lancer le workflow
+« Mesurer la référence », puis fusionner la branche `reference/…` qu'il pousse.
+À refaire quand une nouvelle version de l'agent devient la référence. Coût par PR
+évaluée : 17 appels au juge, un peu plus en cas d'échecs rejoués, sur les 100 par jour
+de l'offre gratuite.
 
 ## demo-app : reproduire les incidents
 
