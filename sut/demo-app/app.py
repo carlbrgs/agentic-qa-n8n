@@ -30,6 +30,10 @@ app = Flask(__name__)
 REQUESTS = Counter(
     "demo_http_requests_total", "Requêtes HTTP traitées", ["path", "status"]
 )
+# Séries créées à 0 dès le démarrage : sinon la série des erreurs n'apparaît qu'à la
+# première erreur, et rate() ne voit pas la hausse de cette première vague.
+for _status in ("200", "500"):
+    REQUESTS.labels(path="/", status=_status)
 LATENCY = Histogram("demo_http_request_seconds", "Durée des requêtes HTTP", ["path"])
 
 # État modifiable par les routes /chaos/*
