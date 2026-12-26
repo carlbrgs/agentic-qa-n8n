@@ -185,7 +185,7 @@ def main(argv=None):
     c.add_argument("--baseline", default=str(BASELINE))
     c.add_argument("--thresholds", default=str(THRESHOLDS))
     c.add_argument("--suite", choices=["full", "pr"], default="full")
-    c.add_argument("--out", help="rapport Markdown (défaut : gate.md à côté des résultats)")
+    c.add_argument("--out", help="rapport Markdown, avec son .json (défaut : gate.md à côté des résultats)")
     args = ap.parse_args(argv)
 
     if args.command == "build":
@@ -215,6 +215,7 @@ def main(argv=None):
     out = Path(args.out) if args.out else Path(args.results).with_name("gate.md")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text)
+    out.with_suffix(".json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(text)
     return {"pass": 0, "regression": 1, "inconclusive": 2}[report["verdict"]]
 

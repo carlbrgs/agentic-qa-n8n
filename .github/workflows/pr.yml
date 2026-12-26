@@ -24,7 +24,10 @@ jobs:
       - name: Workflows n8n à jour avec leurs sources
         run: python sut/n8n/build.py --check
       - name: Tests unitaires
-        run: python -m pytest tests/unit
+        run: python -m pytest tests/unit --junitxml=reports/junit.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: rapports-unitaires, path: reports/, if-no-files-found: ignore}
 
   composants:
     runs-on: ubuntu-latest

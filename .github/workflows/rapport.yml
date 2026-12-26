@@ -1,0 +1,95 @@
+name: Rapport
+
+# Publie le rapport Allure d'une évaluation et tient à jour l'issue de régression.
+# Séparé de la CI : ce workflow a le droit d'écrire, il n'exécute donc que le code de
+# main et ne lit de la PR que ses résultats.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Identifiant d'une exécution de la CI déjà terminée (le nombre dans son adresse)
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+  issues: write
+  pull-requests: read
+
+concurrency: rapport   # une seule publication à la fois sur gh-pages
+
+jobs:
+  publier:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - uses: actions/setup-node@v7
+        with: {node-version: "22"}
+      - name: Récupérer les résultats de la CI
+        id: ci
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::Identifiant d'exécution invalide"; exit 1; }
+          for name in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[].name' | grep '^rapports-'); do
+            gh run download "$RUN_ID" -n "$name" -D "ci/$name"
+          done
+          if [ ! -f ci/rapports-evaluation/eval/results.json ]; then
+            echo "Aucune évaluation dans cette exécution : rien à publier." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.pull_requests[0].number // empty')
+          [ -n "$pr" ] || { echo "::error::PR introuvable pour l'exécution $RUN_ID"; exit 1; }
+          {
+            echo "pr=$pr"
+            echo "report_url=https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/pr-$pr/"
+            echo "run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          } >> "$GITHUB_OUTPUT"
+      - name: Construire le rapport
+        id: rapport
+        if: steps.ci.outputs.pr
+        env:
+          PR: ${{ steps.ci.outputs.pr }}
+          RUN_URL: ${{ steps.ci.outputs.run_url }}
+          REPORT_URL: ${{ steps.ci.outputs.report_url }}
+        run: |
+          pip install -q pyyaml
+          eval=ci/rapports-evaluation
+          # Exécution antérieure à gate.json, ou interrompue avant la porte : on refait la comparaison.
+          [ -f $eval/gate.json ] || python -m eval.gate compare --suite pr --results $eval/eval/results.json \
+            --baseline $eval/base/baseline.json --thresholds $eval/base/thresholds.yaml --out $eval/gate.md || true
+          python -m eval.report allure --results $eval/eval/results.json --gate $eval/gate.json \
+            --baseline $eval/base/baseline.json --out allure-results
+          for level in unitaires composants; do
+            [ ! -f ci/rapports-$level/junit.xml ] || cp ci/rapports-$level/junit.xml allure-results/junit-$level.xml
+          done
+          npx --yes allure@3.34.1 generate allure-results --output "site/pr-$PR" --name "PR $PR · Qualité de l'agent"
+          # Allure 3.34 insère Google Analytics sans option pour le couper : retiré de la page publique.
+          perl -0pi -e 's|<script async src="https://www.googletagmanager.com/.*?</script>\s*<script>.*?</script>||s' "site/pr-$PR/index.html"
+          python -m eval.report issue --results $eval/eval/results.json --gate $eval/gate.json \
+            --pr "$PR" --run-url "$RUN_URL" --report-url "$REPORT_URL" --out issue.md
+          echo "verdict=$(jq -r .verdict $eval/gate.json)" >> "$GITHUB_OUTPUT"
+          echo "[Rapport Allure de la PR $PR]($REPORT_URL)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: steps.ci.outputs.pr
+        with: {name: rapport-allure, path: site/}
+      - name: Publier sur gh-pages
+        if: steps.ci.outputs.pr
+        run: ./scripts/publish-pages.sh site
+      - name: Issue de régression
+        if: steps.ci.outputs.pr
+        env:
+          PR: ${{ steps.ci.outputs.pr }}
+          VERDICT: ${{ steps.rapport.outputs.verdict }}
+        run: ./scripts/regression-issue.sh "$PR" "$VERDICT" issue.md
