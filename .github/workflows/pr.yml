@@ -58,7 +58,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             changed=""
           else
-            changed=$(git diff --name-only HEAD^1 HEAD -- sut docker-compose.yml eval/golden.yaml eval/judge.py eval/checks.py)
+            changed=$(git diff --name-only HEAD^1 HEAD -- sut ':!sut/grafana' docker-compose.yml eval/golden.yaml eval/judge.py eval/checks.py)
           fi
           echo "evaluer=$([ -n "$changed" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "${changed:-aucun fichier concerné}"

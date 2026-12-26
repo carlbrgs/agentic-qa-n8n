@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows n8n-import test-unit test-component test-agent test eval gate baseline rejudge calibrate-export calibrate-label calibrate-score
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows build-dashboard n8n-import test-unit test-component test-agent test eval import-campaign gate baseline rejudge calibrate-export calibrate-label calibrate-score
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -34,6 +34,9 @@ chaos-start: ## Démo : relance demo-app
 build-workflows: ## Régénère les workflows n8n depuis sut/n8n/src et sut/n8n/prompts
 	python3 sut/n8n/build.py
 
+build-dashboard: ## Régénère le tableau de bord Grafana depuis sut/grafana/build.py
+	python3 sut/grafana/build.py
+
 n8n-import: ## Importe credentials et workflows dans le conteneur n8n, puis les publie
 	./scripts/n8n-bootstrap.sh
 
@@ -51,6 +54,9 @@ test: ## Tous les tests (niveaux 1 à 3)
 
 eval: ## Évaluation sur le jeu de référence + juge LLM, porte qualité (environ 10 min)
 	./scripts/run-eval.sh
+
+import-campaign: ## Importe des campagnes de la CI dans Postgres ; FILES="a/results.json b/results.json"
+	EVAL_MODULE=eval.import_campaign ./scripts/run-eval.sh $(FILES)
 
 gate: ## Compare la dernière campagne à la référence (eval/baseline.json)
 	python3 -m eval.gate compare

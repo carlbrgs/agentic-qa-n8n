@@ -103,7 +103,8 @@ ssh -L 3000:127.0.0.1:3000 carl@<ip-du-vps>
 ```
 
 Puis ouvrir http://localhost:3000 (identifiants du `.env`). Les sources de
-données Prometheus, Loki et Postgres sont déjà configurées.
+données Prometheus, Loki et Postgres sont déjà configurées, ainsi que le tableau de bord
+« Qualité de l'agent par version » (dossier `QA`).
 
 ## 7. Vérifier la chaîne de bout en bout
 

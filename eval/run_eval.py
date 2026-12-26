@@ -253,19 +253,23 @@ def write_reports(out_dir, run, results, metrics):
         f'failures="{failures}">{"".join(cases_xml)}</testsuite></testsuites>\n')
 
 
+def connect():
+    import psycopg  # import tardif : facultatif hors du VPS
+    return psycopg.connect(host=os.environ.get("POSTGRES_HOST", "postgres"), dbname="aiops",
+                           user=os.environ.get("POSTGRES_USER", "aiops"), password=os.environ["POSTGRES_PASSWORD"],
+                           connect_timeout=5)
+
+
 def save_to_postgres(run, results, metrics):
     """Optionnel : enregistre la campagne dans qa.runs / qa.case_results (tableau Grafana)."""
-    password = os.environ.get("POSTGRES_PASSWORD")
-    if not password:
+    if not os.environ.get("POSTGRES_PASSWORD"):
         return None
-    import psycopg  # import tardif : facultatif hors du VPS
-    with psycopg.connect(host=os.environ.get("POSTGRES_HOST", "postgres"), dbname="aiops",
-                         user=os.environ.get("POSTGRES_USER", "aiops"), password=password, connect_timeout=5) as conn:
+    with connect() as conn:
         run_id = conn.execute(
             "insert into qa.runs (started_at, finished_at, trigger, git_sha, workflow_version, model_under_test,"
-            " judge_model, verdict, metrics) values (%s, now(), %s, %s, %s, %s, %s, %s, %s) returning id",
-            (run["started_at"], run["trigger"], run["git_sha"], run["workflow_version"], run["model_under_test"],
-             run["judge_model"], metrics["verdict"], json.dumps(metrics)),
+            " judge_model, verdict, metrics) values (%s, coalesce(%s, now()), %s, %s, %s, %s, %s, %s, %s) returning id",
+            (run["started_at"], run.get("finished_at"), run["trigger"], run["git_sha"], run["workflow_version"],
+             run["model_under_test"], run["judge_model"], metrics["verdict"], json.dumps(metrics)),
         ).fetchone()[0]
         for r in results:
             conn.execute(
@@ -328,6 +332,7 @@ def main(argv=None):
         print(f"[{i:>2}/{len(cases)}] {mark} {r['case_id']:<12} {r['latency_ms'] / 1000:5.1f} s  "
               + ("; ".join(r["failures"])[:150] if r["failures"] else ""), flush=True)
 
+    run["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     metrics = compute_metrics(results, thresholds)
     write_reports(Path(args.out), run, results, metrics)
     try:
