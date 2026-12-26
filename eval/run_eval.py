@@ -27,7 +27,7 @@ import yaml
 
 from eval.checks import run_checks, tool_calls
 from eval.gate import case_hash, is_guarded
-from eval.judge import JUDGE_MODEL, JUDGE_VERSION, judge
+from eval.judge import JUDGE_MODEL, JUDGE_VERSION, clip_observation, judge
 
 ROOT = Path(__file__).resolve().parents[1]
 N8N_URL = os.environ.get("N8N_URL", "http://n8n:5678").rstrip("/")
@@ -117,7 +117,7 @@ def question_of(case):
 def compact_steps(body):
     """Étapes de l'agent (outil, arguments, sortie) : de quoi re-noter plus tard avec un autre juge."""
     return [{"action": {"tool": s["action"]["tool"], "toolInput": s["action"].get("toolInput")},
-             "observation": str(s.get("observation", ""))[:4000]}
+             "observation": clip_observation(s.get("observation", ""))}
             for s in body.get("intermediateSteps") or []]
 
 
