@@ -26,7 +26,7 @@ et GitHub Actions.
 | J5–J6 | Tests niveaux 1 à 3 (pytest, trajectoires) | Fait |
 | J7–J8 | Jeu de référence et juge LLM calibré (kappa 0,93) | Fait |
 | J9–J10 | Attaques, Playwright | À faire |
-| J11–J12 | CI et porte de non-régression | Fait (rapport Allure et issue automatique à faire) |
+| J11–J12 | CI et porte de non-régression | Fait |
 | J13–J14 | Vitrine et vidéo de démo | À faire |
 
 ## Contenu actuel
@@ -48,6 +48,7 @@ tests/unit/                   # tests de niveau 1
 docker-compose.ci.yml         # n8n jetable et faux LLM pour la CI
 scripts/ci-stack.sh           # monte tout le système testé sur une machine vierge
 eval/import_campaign.py       # importe dans Postgres une campagne jouée en CI
+eval/report.py                # rapport Allure et issue de régression
 eval/gate.py                  # porte de non-régression, comparaison à eval/baseline.json
 .github/workflows/            # CI des pull requests, mesure de la référence
 docs/setup-vps.md             # installation pas à pas sur le VPS
@@ -159,6 +160,22 @@ Contre les faux verdicts :
 À refaire quand une nouvelle version de l'agent devient la référence. Coût par PR
 évaluée : 17 appels au juge, un peu plus en cas d'échecs rejoués, sur les 100 par jour
 de l'offre gratuite.
+
+### Rapport et issue
+
+Après chaque évaluation, le workflow « Rapport » (`.github/workflows/rapport.yml`) :
+
+- publie un rapport Allure par PR sur GitHub Pages (`gh-pages`, dossier `pr-<numéro>`),
+  aussi joint à l'exécution (artefact `rapport-allure`) : question, outils appelés et
+  leurs sorties, réponse, avis du juge. Les régressions sont séparées des échecs déjà
+  connus de la référence ;
+- ouvre une issue `regression` si la porte bloque, la met à jour à chaque exécution et
+  la ferme quand la porte repasse au vert.
+
+Il a le droit d'écrire dans le dépôt : il n'exécute donc que le code de `main`, jamais
+celui de la PR. Pour publier une exécution passée sans rejouer l'évaluation : Actions >
+Rapport > Run workflow, avec le nombre qui figure dans l'adresse de l'exécution.
+À activer une fois : Settings > Pages > Deploy from a branch > `gh-pages`.
 
 ## Tableau de bord : qualité par version
 
