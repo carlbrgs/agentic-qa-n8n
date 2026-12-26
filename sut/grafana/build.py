@@ -32,7 +32,8 @@ with cas as (
          (c.details->'judge'->>'groundedness')::numeric as ancrage,
          coalesce(not c.passed and jsonb_array_length(c.details->'failures') = 1
            and c.details->'failures'->>0 ~* ('^(non mesuré|juge : error|orchestrateur en erreur.*(rate.?limit|quota'
-             || '|too many requests|\m429\M|limite gratuite|amont injoignable|service unavailable|overloaded|high demand))'),
+             || '|too many requests|\m429\M|limite gratuite|amont injoignable|service unavailable|overloaded|high demand'
+             || '|requested webhook .* is not registered))'),
            false) as non_mesure
   from qa.runs r join qa.case_results c on c.run_id = r.id
   where c.level = 'eval' and c.case_id = any(string_to_array('${perimetre:raw}', '|'))

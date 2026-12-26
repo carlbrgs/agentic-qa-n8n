@@ -128,6 +128,13 @@ def test_provider_quota_is_not_an_agent_failure(monkeypatch):
     assert not run_eval.evaluate(CASES["health-a"]).get("infra_error")
 
 
+def test_unpublished_webhook_is_not_an_agent_failure(monkeypatch):
+    fake_answer(monkeypatch, 404, {"code": 404, "message": 'The requested webhook "POST aiops/ask" is not registered.'})
+    assert run_eval.evaluate(CASES["health-a"])["infra_error"]
+    fake_answer(monkeypatch, 404, {"message": "page introuvable"})
+    assert not run_eval.evaluate(CASES["health-a"]).get("infra_error")
+
+
 def test_unreachable_n8n_does_not_crash_the_campaign(monkeypatch):
     def down(case):
         raise requests.ConnectionError("n8n injoignable")

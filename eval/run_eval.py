@@ -121,9 +121,9 @@ def compact_steps(body):
             for s in body.get("intermediateSteps") or []]
 
 
-# Panne du fournisseur ou du réseau : le cas n'est pas mesuré, ce n'est pas un échec de l'agent.
+# Panne du fournisseur, du réseau, ou workflow non publié dans n8n (l'agent n'a pas été appelé) : le cas n'est pas mesuré, ce n'est pas un échec de l'agent.
 INFRA_ERROR = re.compile(r"rate.?limit|quota|too many requests|\b429\b|limite gratuite|amont injoignable"
-                         r"|service unavailable|overloaded|high demand", re.I)
+                         r"|service unavailable|overloaded|high demand|requested webhook .* is not registered", re.I)
 
 
 def not_measured(result, reason):
