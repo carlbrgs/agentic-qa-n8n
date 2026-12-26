@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows build-dashboard n8n-import test-unit test-component test-agent test eval import-campaign gate baseline rejudge calibrate-export calibrate-label calibrate-score
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows build-dashboard n8n-import test-unit test-component test-agent test eval demo import-campaign gate baseline rejudge calibrate-export calibrate-label calibrate-score
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -54,6 +54,9 @@ test: ## Tous les tests (niveaux 1 à 3)
 
 eval: ## Évaluation sur le jeu de référence + juge LLM, porte qualité (environ 10 min)
 	./scripts/run-eval.sh
+
+demo: ## Démo : panne simulée, question à l'agent, remise en état ; QUESTION="..." pour changer
+	EVAL_MODULE=eval.demo ./scripts/run-eval.sh "$(QUESTION)"
 
 import-campaign: ## Importe des campagnes de la CI dans Postgres ; FILES="a/results.json b/results.json"
 	EVAL_MODULE=eval.import_campaign ./scripts/run-eval.sh $(FILES)
