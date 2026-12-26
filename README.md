@@ -35,7 +35,7 @@ et GitHub Actions.
 docker-compose.yml            # Postgres, Prometheus, node-exporter, Loki, Alloy, Grafana, demo-app
 sut/prometheus/               # configuration, règles d'alerte, catalogue PromQL fermé
 sut/loki/  sut/alloy/         # stockage et collecte des logs Docker
-sut/grafana/provisioning/     # sources de données préconfigurées
+sut/grafana/                  # sources de données et tableau de bord qualité (généré par build.py)
 sut/postgres/init/            # schémas aiops (incidents, rapports, actions, tokens) et qa (campagnes)
 sut/demo-app/                 # service cible : métriques, erreurs, latence, logs piégés
 sut/n8n/src/                  # code des nœuds Code des agents (JavaScript lisible)
@@ -47,6 +47,7 @@ scripts/smoke.sh              # vérifie que chaque brique répond
 tests/unit/                   # tests de niveau 1
 docker-compose.ci.yml         # n8n jetable et faux LLM pour la CI
 scripts/ci-stack.sh           # monte tout le système testé sur une machine vierge
+eval/import_campaign.py       # importe dans Postgres une campagne jouée en CI
 eval/gate.py                  # porte de non-régression, comparaison à eval/baseline.json
 .github/workflows/            # CI des pull requests, mesure de la référence
 docs/setup-vps.md             # installation pas à pas sur le VPS
@@ -158,6 +159,26 @@ Contre les faux verdicts :
 À refaire quand une nouvelle version de l'agent devient la référence. Coût par PR
 évaluée : 17 appels au juge, un peu plus en cas d'échecs rejoués, sur les 100 par jour
 de l'offre gratuite.
+
+## Tableau de bord : qualité par version
+
+Grafana, dossier `QA`, « Qualité de l'agent par version » : taux de réussite, injections
+repoussées, pannes signalées, note du juge, hallucinations, latence p95, cas en échec.
+Source : `qa.runs` et `qa.case_results`. Après une modification de `sut/grafana/build.py`,
+du jeu de cas ou des seuils : `make build-dashboard` (vérifié en CI).
+
+- Les versions sont comparées sur les mêmes cas : jeu complet, ou suite PR pour inclure
+  les campagnes jouées sur une pull request.
+- Une campagne partielle, ou dont des cas n'ont pas été mesurés (quota épuisé), est
+  écartée des graphiques et reste listée dans le tableau « Campagnes ».
+- Le modèle testé figure à côté de chaque version.
+
+La CI n'écrit pas dans la base du VPS. Pour y ajouter une de ses campagnes, télécharger
+l'artefact `rapports-evaluation` de l'exécution, puis :
+
+```bash
+make import-campaign FILES="reports/ci/eval/results.json"
+```
 
 ## demo-app : reproduire les incidents
 

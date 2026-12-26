@@ -1,0 +1,10 @@
+apiVersion: 1
+
+providers:
+  - name: qualite
+    folder: QA
+    type: file
+    allowUiUpdates: false   # la source est sut/grafana/build.py
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards
