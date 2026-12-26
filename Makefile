@@ -1,10 +1,10 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
 
-.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows build-dashboard n8n-import test-unit test-component test-agent test eval import-campaign gate baseline rejudge calibrate-export calibrate-label calibrate-score
+.PHONY: help up down ps logs smoke connect-n8n chaos-stop chaos-start build-workflows build-dashboard n8n-import test-unit test-component test-agent test-e2e test eval import-campaign gate baseline rejudge calibrate-export calibrate-label calibrate-score
 
 help: ## Affiche cette aide
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 up: ## Démarre la stack du système testé
 	$(COMPOSE) up -d --build
@@ -48,6 +48,9 @@ test-component: ## Tests des sous-agents (niveau 2, sans LLM)
 
 test-agent: ## Tests de trajectoire et d'hallucination (niveau 3, appelle le LLM)
 	./scripts/run-tests.sh -m llm tests/agent
+
+test-e2e: ## Formulaire de validation dans un navigateur (niveau 6, redémarre demo-app)
+	./scripts/run-e2e.sh
 
 test: ## Tous les tests (niveaux 1 à 3)
 	./scripts/run-tests.sh

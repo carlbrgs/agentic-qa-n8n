@@ -143,8 +143,9 @@ Option benchmark : Mistral Small 3.2 chez OVH en mode anonyme (bloc commenté de
 `.env.example`). Gratuit mais limité à 2 requêtes par minute : une question prend
 alors de 30 s à 2 min et échoue souvent ; à réserver aux comparaisons ponctuelles.
 
-Le script crée deux credentials (le LLM, via la passerelle, et le jeton des webhooks),
-importe les 4 workflows et les publie. Il est relançable : les identifiants sont fixes.
+Le script crée quatre credentials (le LLM via la passerelle, le jeton des webhooks, la base
+Postgres et le compte approbateur : remplir `APPROVER_PASSWORD` dans `.env` avant),
+importe les 5 workflows et les publie. Il est relançable : les identifiants sont fixes.
 Les secrets sont lus dans `.env` et la copie temporaire est supprimée du conteneur.
 
 Vérifier ensuite, depuis le VPS (port local de n8n) :

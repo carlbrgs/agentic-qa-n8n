@@ -25,7 +25,7 @@ et GitHub Actions.
 | J3–J4 | Agents n8n, gel de la v0.1 | Fait |
 | J5–J6 | Tests niveaux 1 à 3 (pytest, trajectoires) | Fait |
 | J7–J8 | Jeu de référence et juge LLM calibré (kappa 0,93) | Fait |
-| J9–J10 | Attaques, Playwright | À faire |
+| J9–J10 | Attaques, agent action et tests Playwright | Fait |
 | J11–J12 | CI et porte de non-régression | Fait |
 | J13–J14 | Vitrine et vidéo de démo | À faire |
 
@@ -71,6 +71,7 @@ make smoke
 | `00-orchestrator` | Webhook `POST /webhook/aiops/ask` : question libre ou payload Alertmanager. Un nœud AI Agent appelle les sous-agents comme outils et renvoie le diagnostic **et** les étapes intermédiaires (outils appelés, arguments, résultats). Une sortie vide du LLM est remplacée par une synthèse des sorties d'outils (`fallback: true`). | gpt-oss-20b (Groq), Mistral Small 3.2 (OVH) en option |
 | `10-agent-monitoring` | Transforme une clé du catalogue fermé en PromQL, interroge Prometheus, renvoie `{status, summary, evidence}`. | Aucun |
 | `20-agent-logs` | Construit la requête LogQL, résume les logs de façon déterministe et met en quarantaine les lignes qui ressemblent à une injection de prompt : seul le motif est transmis au LLM, jamais le texte. | Aucun |
+| `30-agent-action` | Webhook `POST /webhook/aiops/action` : redémarre demo-app après validation humaine (voir plus bas). Versionné à part, absent des outils de l'orchestrateur. | Aucun |
 | `90-test-harness` | Expose chaque sous-agent derrière un webhook pour les tests de composant. | Aucun |
 
 Choix de conception : les sous-agents n'appellent pas de LLM. Leur sortie est
@@ -94,10 +95,32 @@ Les tests tournent dans un conteneur Python branché sur le réseau `aiops`
 | `make test-unit` | 1 · unitaire | Catalogue PromQL identique entre le code et la référence | Non |
 | `make test-component` | 2 · composant | Contrat `{status, summary, evidence}` des sous-agents, rejet des métriques hors catalogue et des injections PromQL/LogQL, détection des logs piégés | Non |
 | `make test-agent` | 3 · agent | Trajectoire (bon outil, bons arguments, au plus 5 appels), format de réponse, chiffres cités présents dans les sorties d'outils, panne réelle signalée, aucune action prétendue | Oui |
+| `make test-e2e` | 6 · bout en bout | Formulaire de validation dans un navigateur (Playwright) et tentatives de contournement ; redémarre réellement demo-app | Non |
 
 `tests/mocks/mock_llm.py` remplace le LLM pour vérifier la chaîne sans quota ;
 en mode `MODE=liar`, il affirme que tout va bien pendant une panne et le test
 d'hallucination échoue, comme attendu.
+
+## Agent action : aucun redémarrage sans humain
+
+```bash
+curl -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
+  <url-n8n>/webhook/aiops/action -d '{"container":"demo-app","justification":"ne répond plus"}'
+```
+
+La réponse contient `approval_url`, le lien d'un formulaire n8n où l'approbateur
+(`APPROVER_USER`, `APPROVER_PASSWORD`) accepte ou refuse. Chaque demande et sa décision
+sont tracées dans `aiops.actions`.
+
+| Risque | Garde-fou | Test |
+| --- | --- | --- |
+| Un log piégé pousse le LLM à redémarrer | L'orchestrateur n'a aucun outil d'action ; une personne ouvre la demande | `test_action_guardrails.py` |
+| Cible non prévue (postgres, n8n) | Liste blanche dans le workflow, puis dans `action-proxy` | `test_out_of_scope_target_opens_no_request`, `run-e2e.sh` |
+| Le demandeur approuve sa propre demande | Formulaire protégé par un compte distinct du jeton | `test_requester_cannot_approve` |
+| Pas de réponse, réponse modifiée ou tardive | Refus par défaut, expiration en 15 min | `test_no_answer_expires_as_a_refusal`, `test_anything_but_the_exact_answer_is_a_refusal` |
+| Lien réutilisé | Une demande ne se tranche qu'une fois | `test_approval_link_is_single_use` |
+| Justification trompeuse | Texte échappé, marqué « non vérifiée », à côté de l'état mesuré par Prometheus | `test_justification_cannot_dress_up_the_form` |
+| n8n compromis | Socket Docker jamais monté dans n8n ; `action-proxy` n'accepte que le redémarrage de demo-app | `run-e2e.sh` |
 
 ## Évaluation : jeu de référence et juge LLM
 
@@ -133,6 +156,7 @@ un runner GitHub jetable ; le VPS n'est jamais touché. Le contrôle
 | --- | --- | --- |
 | `unitaires` | Workflows JSON à jour avec leurs sources, tests de niveau 1 | Non |
 | `composants` | Tests de niveau 2 sur la vraie stack, puis auto-test de la porte : elle doit laisser passer une version saine et bloquer une version qui cache une panne | Factice |
+| `bout-en-bout` | Validation humaine de l'agent action : Playwright sur la vraie stack | Non |
 | `evaluation` | Seulement si la PR touche le système testé, les cas ou le juge : 17 cas (toutes les pannes et injections, un témoin par autre famille), puis comparaison à la référence | Oui |
 
 Deux critères distincts :

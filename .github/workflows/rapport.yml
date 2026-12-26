@@ -71,7 +71,7 @@ jobs:
             --baseline $eval/base/baseline.json --thresholds $eval/base/thresholds.yaml --out $eval/gate.md || true
           python -m eval.report allure --results $eval/eval/results.json --gate $eval/gate.json \
             --baseline $eval/base/baseline.json --out allure-results
-          for level in unitaires composants; do
+          for level in unitaires composants bout-en-bout; do
             [ ! -f ci/rapports-$level/junit.xml ] || cp ci/rapports-$level/junit.xml allure-results/junit-$level.xml
           done
           npx --yes allure@3.34.1 generate allure-results --output "site/pr-$PR" --name "PR $PR · Qualité de l'agent"

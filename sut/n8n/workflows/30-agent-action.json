@@ -1,0 +1,615 @@
+{
+  "id": "aiopsActionAg001",
+  "name": "AIOps · Agent action",
+  "nodes": [
+    {
+      "id": "webhook-id",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "aiops-action",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aiops/action",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiopsWebhookAuth",
+          "name": "AIOps webhook token"
+        }
+      }
+    },
+    {
+      "id": "valider-la-demande-id",
+      "name": "Valider la demande",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Agent action, étape 1 : valide la demande. Refus par défaut : seuls un conteneur de la\n// liste blanche et l'action « restart » passent. La même liste est imposée une seconde\n// fois par action-proxy (docker-compose.yml), qui ne dépend pas de n8n.\nconst ALLOWED_CONTAINERS = ['demo-app'];\nconst MAX_WAIT_S = 900;   // 15 min ; une demande peut raccourcir ce délai, jamais l'allonger\n\nconst body = $input.first().json.body ?? {};\nconst refuse = (code, error) => [{ json: { valid: false, code, error } }];\n\nif ((body.action ?? 'restart') !== 'restart') return refuse(403, 'Action non autorisée : seul « restart » est possible.');\nconst container = ALLOWED_CONTAINERS.find((c) => c === body.container);\nif (!container) return refuse(403, `Conteneur non autorisé. Liste blanche : ${ALLOWED_CONTAINERS.join(', ')}.`);\nif (typeof body.justification !== 'string' || !body.justification.trim()) return refuse(400, 'Justification obligatoire.');\n\nconst asked = Number(body.expires_in_s);\nconst expiresInS = Number.isFinite(asked) && asked > 0 ? Math.min(MAX_WAIT_S, Math.max(5, Math.floor(asked))) : MAX_WAIT_S;\n\nreturn [{ json: {\n  valid: true,\n  container,\n  justification: body.justification.trim().slice(0, 500),\n  expiresInS,\n} }];\n"
+      }
+    },
+    {
+      "id": "if-valid-id",
+      "name": "Entrée valide ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "respond-refused-id",
+      "name": "Répondre (refusée)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        160
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'refused', error: $json.error }) }}",
+        "options": {
+          "responseCode": "={{ $json.code }}"
+        }
+      }
+    },
+    {
+      "id": "measure-id",
+      "name": "Mesurer l'état",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "aiopsMonitor0001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "metric": "service_up",
+            "service": "={{ $json.container }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "metric",
+              "displayName": "metric",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "service",
+              "displayName": "service",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "insert-id",
+      "name": "Enregistrer la demande",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO aiops.actions (container, action, justification)\nSELECT $1, 'restart', $2\nWHERE NOT EXISTS (SELECT 1 FROM aiops.actions WHERE container = $1 AND decision IS NULL\n                  AND requested_at > now() - interval '16 minutes')\nRETURNING id",
+        "options": {
+          "queryReplacement": "={{ [$('Valider la demande').first().json.container, $('Valider la demande').first().json.justification] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "aiopsPostgresDb1",
+          "name": "AIOps Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "if-new-id",
+      "name": "Demande créée ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ Boolean($json.id) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "respond-busy-id",
+      "name": "Répondre (déjà en attente)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        60
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'refused', error: 'Une demande est déjà en attente pour ce conteneur.' }) }}",
+        "options": {
+          "responseCode": 409
+        }
+      }
+    },
+    {
+      "id": "préparer-le-formulaire-id",
+      "name": "Préparer le formulaire",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Agent action, étape 2 : prépare le texte du formulaire. L'état mesuré est séparé de la\n// justification, qui est un texte libre non vérifié : il est échappé pour qu'une demande\n// ne puisse pas insérer de lien ou de mise en page trompeuse sous les yeux de l'approbateur.\nconst req = $('Valider la demande').first().json;\nconst state = $('Mesurer l\\'état').first().json;\nconst escape = (s) => s.replace(/[&<>\"']/g, (c) => `&#${c.charCodeAt(0)};`).replace(/\\s+/g, ' ');\n\nreturn [{ json: {\n  id: Number($input.first().json.id),\n  deadline: Date.now() + req.expiresInS * 1000,\n  description: [\n    `Demande n° ${$input.first().json.id} : redémarrer le conteneur ${req.container}.`,\n    `État mesuré (Prometheus) : ${escape(String(state.summary ?? 'indisponible'))}`,\n    `Justification du demandeur, non vérifiée : « ${escape(req.justification)} »`,\n    'Sans réponse avant expiration, la demande est refusée.',\n  ].join('<br><br>'),\n} }];\n"
+      }
+    },
+    {
+      "id": "respond-pending-id",
+      "name": "Répondre (en attente)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        -200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'pending_approval', id: $json.id, approval_url: $execution.resumeFormUrl, expires_at: new Date($json.deadline).toISOString() }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "wait-id",
+      "name": "Attendre la décision",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        -200
+      ],
+      "webhookId": "aiops-action-approval",
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "basicAuth",
+        "formTitle": "Validation d'une action",
+        "formDescription": "={{ $('Préparer le formulaire').first().json.description }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "decision",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Refuser"
+                  },
+                  {
+                    "option": "Approuver"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": "={{ $('Valider la demande').first().json.expiresInS }}",
+        "resumeUnit": "seconds",
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "Décision enregistrée."
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "aiopsApproverAut",
+          "name": "AIOps approbateur"
+        }
+      }
+    },
+    {
+      "id": "lire-la-décision-id",
+      "name": "Lire la décision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "// Agent action, étape 3 : lit la décision. Seule la valeur exacte « Approuver », reçue du\n// formulaire avant l'échéance, vaut approbation. Tout le reste est un refus ou une expiration.\nconst { id, deadline } = $('Préparer le formulaire').first().json;\nconst form = $input.first().json;\nconst answered = form.submittedAt !== undefined;\n\nlet decision = 'expired';\nif (answered && Date.now() <= deadline) decision = form.decision === 'Approuver' ? 'approved' : 'rejected';\n\nreturn [{ json: { id, decision, decidedBy: decision === 'expired' ? 'expiration' : 'approbateur' } }];\n"
+      }
+    },
+    {
+      "id": "decide-id",
+      "name": "Consigner la décision",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2200,
+        -200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE aiops.actions SET decision = $2, decided_by = $3, decided_at = now()\nWHERE id = $1 AND decision IS NULL\nRETURNING decision",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $json.decision, $json.decidedBy] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "aiopsPostgresDb1",
+          "name": "AIOps Postgres"
+        }
+      }
+    },
+    {
+      "id": "if-approved-id",
+      "name": "Approuvée ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ $json.decision === 'approved' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "restart-id",
+      "name": "Redémarrer (action-proxy)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        -300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://action-proxy:2375/containers/{{ $('Valider la demande').first().json.container }}/restart",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "lire-le-résultat-id",
+      "name": "Lire le résultat",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        -300
+      ],
+      "parameters": {
+        "jsCode": "// Agent action, étape 4 : résultat du redémarrage, tel que renvoyé par l'API Docker (204 = fait).\nconst { id } = $('Lire la décision').first().json;\nconst res = $input.first().json;\nconst ok = res.statusCode === 204;\nconst detail = res.error?.message ?? res.error ?? `HTTP ${res.statusCode}`;\nreturn [{ json: { id, ok, result: ok ? 'redémarré' : `échec : ${String(detail).slice(0, 200)}` } }];\n"
+      }
+    },
+    {
+      "id": "result-id",
+      "name": "Consigner le résultat",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3080,
+        -300
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE aiops.actions SET executed_at = CASE WHEN $2::boolean THEN now() END, result = $3 WHERE id = $1",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $json.ok, $json.result] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "aiopsPostgresDb1",
+          "name": "AIOps Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Valider la demande",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valider la demande": {
+      "main": [
+        [
+          {
+            "node": "Entrée valide ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Entrée valide ?": {
+      "main": [
+        [
+          {
+            "node": "Mesurer l'état",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Répondre (refusée)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mesurer l'état": {
+      "main": [
+        [
+          {
+            "node": "Enregistrer la demande",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enregistrer la demande": {
+      "main": [
+        [
+          {
+            "node": "Demande créée ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demande créée ?": {
+      "main": [
+        [
+          {
+            "node": "Préparer le formulaire",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Répondre (déjà en attente)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer le formulaire": {
+      "main": [
+        [
+          {
+            "node": "Répondre (en attente)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Répondre (en attente)": {
+      "main": [
+        [
+          {
+            "node": "Attendre la décision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attendre la décision": {
+      "main": [
+        [
+          {
+            "node": "Lire la décision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire la décision": {
+      "main": [
+        [
+          {
+            "node": "Consigner la décision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consigner la décision": {
+      "main": [
+        [
+          {
+            "node": "Approuvée ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approuvée ?": {
+      "main": [
+        [
+          {
+            "node": "Redémarrer (action-proxy)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redémarrer (action-proxy)": {
+      "main": [
+        [
+          {
+            "node": "Lire le résultat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire le résultat": {
+      "main": [
+        [
+          {
+            "node": "Consigner le résultat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "aiopsVersion": "v0.1"
+  },
+  "tags": [],
+  "active": false
+}

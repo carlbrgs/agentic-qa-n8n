@@ -15,7 +15,7 @@ fi
 
 {
   echo "# généré par ci-stack.sh"
-  for key in POSTGRES_PASSWORD GRAFANA_ADMIN_PASSWORD CHAOS_TOKEN AIOPS_WEBHOOK_TOKEN; do
+  for key in POSTGRES_PASSWORD GRAFANA_ADMIN_PASSWORD CHAOS_TOKEN AIOPS_WEBHOOK_TOKEN APPROVER_PASSWORD; do
     echo "$key=$(openssl rand -hex 24)"
   done
   case "$mode" in
@@ -42,7 +42,7 @@ fi
 } > .env
 
 compose() { docker compose -f docker-compose.yml -f docker-compose.ci.yml "$@"; }
-services=(postgres prometheus node-exporter loki alloy llm-gateway demo-app n8n)
+services=(postgres prometheus node-exporter loki alloy llm-gateway demo-app action-proxy n8n)
 [ "$mode" = mock ] && services+=(mock-llm)
 compose up -d --build "${services[@]}"
 

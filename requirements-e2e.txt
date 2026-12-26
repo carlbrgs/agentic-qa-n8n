@@ -1,0 +1,3 @@
+# Même version que l'image Docker de scripts/run-e2e.sh, qui contient déjà le navigateur.
+-r requirements-dev.txt
+playwright==1.66.1

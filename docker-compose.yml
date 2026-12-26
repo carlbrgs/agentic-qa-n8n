@@ -133,3 +133,21 @@ services:
       CHAOS_TOKEN: ${CHAOS_TOKEN:?définir CHAOS_TOKEN dans .env}
     networks: [aiops]
     mem_limit: 96m
+
+  # Seul accès de n8n à Docker : redémarrer demo-app, rien d'autre. Le socket n'est jamais
+  # monté dans n8n ; toute autre méthode, route ou cible est refusée ici, même si n8n est compromis.
+  action-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    restart: unless-stopped
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=n8n   # nom du conteneur n8n sur le réseau aiops
+      - -allowPOST=/containers/demo-app/restart
+    user: "0:0"          # lit le socket quel que soit l'identifiant du groupe docker de l'hôte
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [aiops]
+    mem_limit: 32m

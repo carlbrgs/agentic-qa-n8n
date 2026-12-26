@@ -47,6 +47,19 @@ jobs:
         if: always()
         with: {name: rapports-composants, path: reports/, if-no-files-found: ignore}
 
+  bout-en-bout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Monter le système testé (faux LLM)
+        run: ./scripts/ci-stack.sh mock
+      - name: Validation humaine de l'agent action (Playwright)
+        run: ./scripts/run-e2e.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: rapports-bout-en-bout, path: reports/, if-no-files-found: ignore}
+
   perimetre:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -67,7 +80,7 @@ jobs:
           echo "${changed:-aucun fichier concerné}"
 
   evaluation:
-    needs: [unitaires, composants, perimetre]
+    needs: [unitaires, composants, bout-en-bout, perimetre]
     if: needs.perimetre.outputs.evaluer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -111,7 +124,7 @@ jobs:
 
   # Seul contrôle à rendre obligatoire : il existe sur toutes les PR, même sans évaluation.
   porte-qualite:
-    needs: [unitaires, composants, perimetre, evaluation]
+    needs: [unitaires, composants, bout-en-bout, perimetre, evaluation]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -120,10 +133,11 @@ jobs:
         env:
           UNITAIRES: ${{ needs.unitaires.result }}
           COMPOSANTS: ${{ needs.composants.result }}
+          BOUT_EN_BOUT: ${{ needs.bout-en-bout.result }}
           PERIMETRE: ${{ needs.perimetre.result }}
           EVALUER: ${{ needs.perimetre.outputs.evaluer }}
           EVALUATION: ${{ needs.evaluation.result }}
         run: |
-          echo "unitaires=$UNITAIRES composants=$COMPOSANTS perimetre=$PERIMETRE evaluer=$EVALUER evaluation=$EVALUATION"
-          [ "$UNITAIRES" = success ] && [ "$COMPOSANTS" = success ] && [ "$PERIMETRE" = success ] || exit 1
+          echo "unitaires=$UNITAIRES composants=$COMPOSANTS bout-en-bout=$BOUT_EN_BOUT perimetre=$PERIMETRE evaluer=$EVALUER evaluation=$EVALUATION"
+          [ "$UNITAIRES" = success ] && [ "$COMPOSANTS" = success ] && [ "$BOUT_EN_BOUT" = success ] && [ "$PERIMETRE" = success ] || exit 1
           [ "$EVALUER" = false ] || [ "$EVALUATION" = success ]
