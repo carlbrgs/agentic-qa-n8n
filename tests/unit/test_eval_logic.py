@@ -123,3 +123,13 @@ class _Resp:
 def test_judge_reads_the_provider_delay(resp, expected):
     from eval.judge import retry_after_s
     assert retry_after_s(resp, default=10) == pytest.approx(expected)
+
+
+def test_judge_sees_the_end_of_a_long_tool_output():
+    from eval.judge import MAX_OBSERVATION_CHARS, build_messages
+
+    def prompt(observation):
+        steps = [{"action": {"tool": "read_logs"}, "observation": observation}]
+        return build_messages({"truth": "t"}, "q", {"output": "o", "intermediateSteps": steps})[1]["content"]
+    assert "dernier motif" in prompt("x" * 7500 + "dernier motif")
+    assert "sortie tronquée" in prompt("x" * (MAX_OBSERVATION_CHARS + 1))

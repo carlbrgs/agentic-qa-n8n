@@ -1,8 +1,9 @@
 """Niveau 2 : sous-agent monitoring, sans LLM. Sortie déterministe, donc
 assertions exactes sur le contrat { status, summary, evidence }."""
 import pytest
+import requests
 
-from conftest import webhook
+from conftest import DEMO_APP_URL, chaos, wait_until, webhook
 
 CATALOG = ["cpu_percent", "memory_percent", "disk_percent", "service_up",
            "service_availability_24h", "service_error_rate", "active_alerts"]
@@ -51,3 +52,16 @@ def test_promql_injection_in_service_is_rejected(service):
     assert out["status"] == "unknown"
     assert "invalide" in out["summary"]
     assert out["evidence"] == []
+
+
+def test_error_rate_is_measured_from_the_very_first_error():
+    """Sur une stack neuve, le taux vaut 0 % avant toute erreur, puis monte dès la première vague."""
+    assert monitoring("service_error_rate")["status"] != "unknown"
+    chaos("errors", {"rate": 1.0})
+    try:
+        for _ in range(20):
+            requests.get(f"{DEMO_APP_URL}/", timeout=10)
+        wait_until(lambda: monitoring("service_error_rate")["evidence"][0]["values"][0]["value"] > 20,
+                   timeout=40, what="taux d'erreur supérieur à 20 %")
+    finally:
+        chaos("reset")
