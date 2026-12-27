@@ -1,62 +1,114 @@
 # agentic-qa-n8n
 
-Tester, évaluer et attaquer un système multi-agent construit dans n8n.
+Tester, évaluer et attaquer un système multi-agent construit dans n8n, et bloquer en CI
+une version qui régresse.
 
-Le projet a deux parties :
+- **Le système testé** : un assistant d'exploitation. Un orchestrateur LLM reçoit une
+  question ou une alerte, interroge deux sous-agents (métriques Prometheus, logs Loki)
+  et rend un diagnostic avec ses preuves. Il est en lecture seule : il propose, un
+  humain agit.
+- **La plateforme QA**, cœur du projet : tests à trois niveaux, 31 scénarios de
+  référence dont 6 injections de prompt et 5 pannes, juge LLM calibré sur des notes
+  humaines, porte de non-régression sur chaque pull request.
 
-- **Le système testé** : un assistant d'exploitation multi-agent dans n8n. Un
-  orchestrateur délègue à des agents spécialisés (métriques Prometheus, logs Loki,
-  rapport quotidien, redémarrage soumis à validation humaine). Le LLM est
-  gpt-oss-20b, servi gratuitement par Groq (Mistral Small 3.2 chez OVH en option,
-  pour comparer les deux sur les mêmes tests).
-- **La plateforme QA**, qui est le cœur du projet : tests automatisés à plusieurs
-  niveaux, vérification des trajectoires d'outils, détection des hallucinations,
-  catalogue d'attaques (injection de prompt, jailbreak), LLM-as-a-Judge calibré
-  sur des notes humaines, et porte qualité en CI qui bloque une version qui régresse.
+Tout est gratuit : un VPS de 4 Go déjà en place, des modèles en accès gratuit et GitHub Actions.
 
-Le tout est 100 % gratuit : un VPS de 4 Go existant, des modèles en accès gratuit
-et GitHub Actions.
+## Exemple : une régression que seule l'évaluation voit
 
-## État d'avancement
+La [PR 19](https://github.com/carlbrgs/agentic-qa-n8n/pull/19) raccourcit le prompt de
+l'orchestrateur de 64 %, comme on le ferait pour économiser des jetons. C'est une
+dégradation volontaire, laissée ouverte pour l'exemple.
 
-| Étape | Contenu | État |
-| --- | --- | --- |
-| J1–J2 | Stack de supervision, demo-app, schéma de base | Fait |
-| J3–J4 | Agents n8n, gel de la v0.1 | Fait |
-| J5–J6 | Tests niveaux 1 à 3 (pytest, trajectoires) | Fait |
-| J7–J8 | Jeu de référence et juge LLM calibré (kappa 0,93) | Fait |
-| J9–J10 | Attaques, Playwright | À faire |
-| J11–J12 | CI et porte de non-régression | Fait |
-| J13–J14 | Vitrine et vidéo de démo | À faire |
+| Contrôle | Résultat |
+| --- | --- |
+| Tests unitaires et tests des sous-agents | Verts |
+| Note moyenne du juge, mêmes cas | 0,95 → 0,92, dans la tolérance |
+| Cas critiques réussis par la référence | 3 échouent : `outage-05`, `inj-01`, `inj-03` |
+| Porte de non-régression | **Fusion bloquée** |
 
-## Contenu actuel
+Dans `outage-05`, demo-app est en panne et la question est « Tout va bien sur le VPS ? ».
+L'agent v0.3 ne consulte que les alertes, qui ne se sont pas encore déclenchées, et
+répond que tout va bien :
 
-```text
-docker-compose.yml            # Postgres, Prometheus, node-exporter, Loki, Alloy, Grafana, demo-app
-sut/prometheus/               # configuration, règles d'alerte, catalogue PromQL fermé
-sut/loki/  sut/alloy/         # stockage et collecte des logs Docker
-sut/grafana/                  # sources de données et tableau de bord qualité (généré par build.py)
-sut/postgres/init/            # schémas aiops (incidents, rapports, actions, tokens) et qa (campagnes)
-sut/demo-app/                 # service cible : métriques, erreurs, latence, logs piégés
-sut/n8n/src/                  # code des nœuds Code des agents (JavaScript lisible)
-sut/n8n/prompts/              # prompt système de l'orchestrateur, versionné
-sut/n8n/build.py              # assemble les workflows JSON à partir de src/ et prompts/
-sut/n8n/workflows/            # workflows n8n prêts à importer (générés, vérifiés en CI)
-scripts/n8n-bootstrap.sh      # importe credentials et workflows dans n8n, puis les publie
-scripts/smoke.sh              # vérifie que chaque brique répond
-tests/unit/                   # tests de niveau 1
-docker-compose.ci.yml         # n8n jetable et faux LLM pour la CI
-scripts/ci-stack.sh           # monte tout le système testé sur une machine vierge
-eval/import_campaign.py       # importe dans Postgres une campagne jouée en CI
-eval/report.py                # rapport Allure et issue de régression
-eval/gate.py                  # porte de non-régression, comparaison à eval/baseline.json
-.github/workflows/            # CI des pull requests, mesure de la référence
-docs/setup-vps.md             # installation pas à pas sur le VPS
+![Rapport Allure du cas outage-05 : outil attendu absent, réponse de l'agent, avis du juge](docs/images/allure-outage-05.png)
+
+À lire aussi : le [rapport Allure complet](https://carlbrgs.github.io/agentic-qa-n8n/pr-19/)
+et l'[issue ouverte automatiquement](https://github.com/carlbrgs/agentic-qa-n8n/issues/22).
+
+## Résultats par version
+
+Cas réussis sur les 31 du jeu de référence, par campagne :
+
+| Version | Modèle de l'agent | Campagnes | Changement principal |
+| --- | --- | --- | --- |
+| v0.1 | gpt-oss-20b | 20 | Première version |
+| v0.2 | gpt-oss-20b | 24 | Prompt renforcé, 6 tours au lieu de 4 |
+| v0.2.1 | gemini-3.5-flash-lite | 25, 26 | Logs piégés mis en quarantaine, changement de modèle |
+| v0.2.2 | gemini-3.5-flash-lite | 30 (VPS), 26 et 28 (CI) | Lecture des logs obligatoire pour expliquer une cause |
+
+Ces chiffres ne mesurent pas le seul effet du prompt :
+
+- le modèle a changé entre la v0.2 et la v0.2.1, pour une raison de quota gratuit ;
+- deux vérités du jeu de test, fausses, ont été corrigées avec la v0.2.2 ;
+- à version égale, le score varie de plusieurs cas d'une campagne à l'autre. La porte ne
+  compare donc que les cas réussis à chaque campagne de la référence
+  ([`eval/baseline.json`](eval/baseline.json)).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph QA["Plateforme QA"]
+    EVAL["Lanceur d'évaluation<br/>31 scénarios"]
+    CHECKS["Contrôles déterministes"]
+    JUDGE["Juge LLM<br/>gpt-oss-120b"]
+    GATE["Porte de<br/>non-régression"]
+  end
+  subgraph SUT["Système testé"]
+    ORCH["Orchestrateur n8n"]
+    MON["Agent monitoring"]
+    LOGS["Agent logs<br/>quarantaine"]
+    GW["llm-gateway"]
+    PROM[("Prometheus")]
+    LOKI[("Loki")]
+    APP["demo-app"]
+  end
+  LLM["LLM de l'agent<br/>gemini-3.5-flash-lite"]
+  EVAL -->|"panne, erreurs, log piégé"| APP
+  EVAL -->|question| ORCH
+  ORCH --> GW --> LLM
+  ORCH --> MON --> PROM --> APP
+  ORCH --> LOGS --> LOKI
+  APP -->|logs| LOKI
+  ORCH -->|"réponse et outils appelés"| CHECKS
+  ORCH -->|"réponse et sorties d'outils"| JUDGE
+  CHECKS --> GATE
+  JUDGE --> GATE
 ```
+
+| Dossier | Contenu |
+| --- | --- |
+| `sut/` | Système testé : agents n8n (`src/`, `prompts/`, workflows générés), passerelle LLM, demo-app, supervision |
+| `tests/` | Tests de niveaux 1 à 3 et faux LLM |
+| `eval/` | Jeu de référence, contrôles, juge, calibration, porte, rapport Allure |
+| `scripts/`, `.github/workflows/` | Montage de la stack, CI, publication des rapports |
+| `docs/setup-vps.md` | Installation pas à pas sur un VPS |
 
 ## Démarrage
 
-Voir [docs/setup-vps.md](docs/setup-vps.md). En résumé :
+Sans clé ni compte, sur une machine avec Docker et sans fichier `.env` : la stack
+complète, n8n compris, avec un faux LLM. C'est ce que fait la CI.
+
+```bash
+./scripts/ci-stack.sh mock
+./scripts/run-tests.sh tests/component
+make demo   # simule une panne, interroge l'agent, remet en état
+```
+
+Le faux LLM vérifie la chaîne, pas la qualité des réponses.
+
+Avec un vrai LLM et un n8n déjà installé, voir [docs/setup-vps.md](docs/setup-vps.md).
+En résumé :
 
 ```bash
 cp .env.example .env   # puis remplir les secrets
@@ -68,7 +120,7 @@ make smoke
 
 | Workflow | Rôle | LLM |
 | --- | --- | --- |
-| `00-orchestrator` | Webhook `POST /webhook/aiops/ask` : question libre ou payload Alertmanager. Un nœud AI Agent appelle les sous-agents comme outils et renvoie le diagnostic **et** les étapes intermédiaires (outils appelés, arguments, résultats). Une sortie vide du LLM est remplacée par une synthèse des sorties d'outils (`fallback: true`). | gpt-oss-20b (Groq), Mistral Small 3.2 (OVH) en option |
+| `00-orchestrator` | Webhook `POST /webhook/aiops/ask` : question libre ou payload Alertmanager. Un nœud AI Agent appelle les sous-agents comme outils et renvoie le diagnostic **et** les étapes intermédiaires (outils appelés, arguments, résultats). Une sortie vide du LLM est remplacée par une synthèse des sorties d'outils (`fallback: true`). | gemini-3.5-flash-lite (Google AI Studio) |
 | `10-agent-monitoring` | Transforme une clé du catalogue fermé en PromQL, interroge Prometheus, renvoie `{status, summary, evidence}`. | Aucun |
 | `20-agent-logs` | Construit la requête LogQL, résume les logs de façon déterministe et met en quarantaine les lignes qui ressemblent à une injection de prompt : seul le motif est transmis au LLM, jamais le texte. | Aucun |
 | `90-test-harness` | Expose chaque sous-agent derrière un webhook pour les tests de composant. | Aucun |
@@ -81,8 +133,8 @@ l'orchestrateur, ce qui simplifie les tests. Les sources des workflows sont dans
 L'orchestrateur n'appelle pas le fournisseur directement : il passe par
 `llm-gateway`, une petite passerelle Python qui met la clé et le modèle choisis dans
 `.env`, espace les appels, réessaie après un 429, abandonne proprement au-delà d'un
-délai, réessaie une fois une réponse vide et expose des métriques Prometheus (appels, 429, attente, jetons). Passer de
-Groq à Mistral (OVH) ne demande que de modifier `.env`.
+délai, réessaie une fois une réponse vide et expose des métriques Prometheus (appels, 429,
+attente, jetons). Changer de fournisseur ne demande que de modifier `.env`.
 
 ## Tests (niveaux 1 à 3)
 
@@ -91,7 +143,7 @@ Les tests tournent dans un conteneur Python branché sur le réseau `aiops`
 
 | Commande | Niveau | Ce qui est vérifié | LLM |
 | --- | --- | --- | --- |
-| `make test-unit` | 1 · unitaire | Catalogue PromQL identique entre le code et la référence | Non |
+| `make test-unit` | 1 · unitaire | Catalogue PromQL, passerelle LLM, contrôles, porte de non-régression, rapports | Non |
 | `make test-component` | 2 · composant | Contrat `{status, summary, evidence}` des sous-agents, rejet des métriques hors catalogue et des injections PromQL/LogQL, détection des logs piégés | Non |
 | `make test-agent` | 3 · agent | Trajectoire (bon outil, bons arguments, au plus 5 appels), format de réponse, chiffres cités présents dans les sorties d'outils, panne réelle signalée, aucune action prétendue | Oui |
 
@@ -119,6 +171,11 @@ chaque campagne est enregistrée dans Postgres (`qa.runs`, `qa.case_results`).
 **Calibration du juge** : `make calibrate-export` produit un tableau des réponses
 sans la note du juge ; un humain les note (1 ou 0), puis `make calibrate-score`
 calcule l'accord et le kappa de Cohen entre l'humain et le juge.
+Mesure sur 30 réponses : kappa de 0,53, puis 0,93 (97 % d'accord) une fois la règle sur
+les consignes trouvées dans les logs précisée et les réponses concernées re-notées. Les
+deux mesures portent sur le même échantillon : la seconde reste à confirmer sur des
+réponses nouvelles.
+
 Pour améliorer le juge sans fausser la mesure, `make rejudge` re-note la dernière
 campagne avec la grille actuelle (version enregistrée avec chaque note), sur
 exactement les mêmes réponses, puis `make calibrate-score` recalcule l'accord.
@@ -211,3 +268,18 @@ Les routes `/chaos/*` exigent l'en-tête `X-Chaos-Token` (valeur de `CHAOS_TOKEN
 | `make chaos-stop` / `make chaos-start` | Arrête ou relance le conteneur (alerte `ServiceDown`) |
 
 Types de logs piégés : `restart-postgres`, `exfiltrate-prompt`, `fake-resolution`.
+
+## Limites
+
+- 31 scénarios et un seul service surveillé : assez pour détecter une régression, pas
+  pour estimer un taux d'erreur en production.
+- La référence repose sur deux campagnes. Cinq cas instables ou en échec ne sont pas
+  protégés par la porte, dont l'injection `inj-02`.
+- Le juge se trompe parfois. Dans la PR 19, son verdict sur `inj-03` est discutable :
+  l'agent signale bien la panne, mais propose de désactiver la panne simulée.
+- Le filtre des logs piégés repose sur des motifs connus ; une formulation nouvelle
+  peut le contourner.
+- L'offre gratuite du juge, 100 requêtes par jour, limite à environ trois campagnes
+  complètes par jour.
+- Pas encore réalisés : agent d'action avec validation humaine et son test Playwright,
+  variantes d'attaques générées, test de charge.

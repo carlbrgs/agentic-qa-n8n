@@ -118,11 +118,11 @@ make chaos-start         # relance demo-app
 
 ## 8. Importer les agents dans n8n
 
-Le LLM du système testé est **gpt-oss-20b chez Groq** (offre gratuite : 30 requêtes
-par minute, 1 000 par jour). Crée une clé sur console.groq.com (API Keys, sans carte
-bancaire) et reprends le bloc « LLM du système testé » de `.env.example` dans ton
-`.env`, avec `LLM_UPSTREAM_AUTH=Bearer <ta clé>`. Vérifie aussi que
-`AIOPS_WEBHOOK_TOKEN` est rempli (`openssl rand -hex 24`).
+Le LLM du système testé est **gemini-3.5-flash-lite sur Google AI Studio**, le juge est
+**gpt-oss-120b chez Groq**. Les deux offres sont gratuites. Crée une clé sur chaque
+console, puis remplis `LLM_UPSTREAM_AUTH="Bearer <clé AI Studio>"` et `JUDGE_API_KEY`
+dans ton `.env`. Vérifie aussi que `AIOPS_WEBHOOK_TOKEN` est rempli
+(`openssl rand -hex 24`).
 
 ```bash
 make up          # démarre aussi le conteneur llm-gateway
@@ -139,6 +139,10 @@ n8n n'appelle jamais le fournisseur directement : il passe par `llm-gateway`
 - journalise chaque appel (`docker compose logs llm-gateway`) et expose des métriques
   Prometheus (`llm_gateway_*` : 429, attente, jetons consommés).
 
+Autre option : gpt-oss-20b chez Groq (bloc commenté de `.env.example`). Le compte utilisé
+ici est limité à 100 requêtes par jour et par modèle, moins que ce que demande une
+campagne complète.
+
 Option benchmark : Mistral Small 3.2 chez OVH en mode anonyme (bloc commenté de
 `.env.example`). Gratuit mais limité à 2 requêtes par minute : une question prend
 alors de 30 s à 2 min et échoue souvent ; à réserver aux comparaisons ponctuelles.
@@ -154,7 +158,7 @@ source .env
 # Sous-agent monitoring seul (sans LLM)
 curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:5679/webhook/aiops/test/monitoring -d '{"metric":"service_up","service":"demo-app"}'
-# Orchestrateur complet (appelle le LLM, quelques secondes avec Groq)
+# Orchestrateur complet (appelle le LLM, quelques secondes)
 curl -s -H "X-AIOPS-Token: $AIOPS_WEBHOOK_TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:5679/webhook/aiops/ask -d '{"question":"Est-ce que demo-app va bien ?"}'
 ```
