@@ -116,7 +116,7 @@ make up
 make smoke
 ```
 
-## Les agents (v0.2.2)
+## Les agents (v0.3)
 
 | Workflow | Rôle | LLM |
 | --- | --- | --- |
